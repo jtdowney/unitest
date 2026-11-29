@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - Unreleased
+
+### Added
+
+- Per-test timeouts (default 60 seconds). Configure with `--timeout <ms>` (0
+  disables) or `unitest.timeout(duration)`.
+- `--trace` (`-v`) flag to stream each test's result and duration as it finishes
+- `--slowest <n>` flag to list the `n` slowest tests in the summary
+- `unitest.workers(count)`, `unitest.auto_workers`, and `--workers <n|auto>`
+  (`-j`) to configure parallel execution (defaults to `1` worker)
+- File filters accept absolute paths and Windows-style separators
+  (`C:\proj\test\my_mod_test.gleam:42`)
+- Repeat `--test` (`-t`) to run multiple named tests in one run
+- `--json-report <path>` writes a JSON report alongside terminal output
+- `--junit-report <path>` writes a JUnit XML report alongside terminal output
+
+### Changed
+
+- Breaking: `Options` is now opaque
+- Breaking: a filter that matches no tests now exits 1 with
+  `No tests matched ...` instead of running an empty suite
+- Breaking: combining `--test` with a file filter, or passing unrecognized CLI
+  arguments, now exits 1 with an error
+- Breaking: JavaScript execution now requires `node:worker_threads` (Node, Bun,
+  or Deno 2+) and fails immediately if it is unavailable
+- Erlang runs each test in its own process (up to `N` concurrent, default `1`);
+  JavaScript runs tests on `N` reusable worker threads pulling from a shared
+  queue, replacing a worker after a crash or timeout
+- Test ordering now uses a flat `random.shuffle` instead of module-group
+  shuffling, so a given `--seed` produces a different order than 1.x
+
+### Removed
+
+- Breaking: the `--module <name>` flag; pass the file instead
+- Breaking: the table reporter (`--reporter`, `--sort`, and `--sort-rev` CLI
+  flags) and `ExecutionMode`, `execution_mode`, `SortOrder`, `sort_order`, and
+  `sort_reversed`
+
+### Fixed
+
+- Use singular "failure" in the summary line when exactly one test fails
+
 ## [1.6.1] - 2026-09-18
 
 ### Changed
