@@ -30,19 +30,16 @@ pub fn fibonacci_very_large_test() {
 
 pub fn simulated_db_test() {
   use <- unitest.tag("integration")
-  // Simulating a database test
   let result = demo.divide(100, 10)
   assert result == Ok(10)
 }
 
 pub fn simulated_api_test() {
   use <- unitest.tags(["integration", "slow"])
-  // Simulating a slow API call test
   let result = demo.multiply(7, 6)
   assert result == 42
 }
 
 pub fn unit_test_example_test() {
-  // This is a fast unit test with no tags
   assert demo.is_even(100) == True
 }
