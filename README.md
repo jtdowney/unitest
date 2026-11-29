@@ -7,13 +7,13 @@ A Gleam test runner with random ordering, tagging, and CLI filtering. It is a dr
 
 ## Installation
 
-1.
+1. Swap gleeunit for unitest:
 
-```sh
-gleam remove gleeunit
-gleam add unitest --dev
-gleam clean
-```
+   ```sh
+   gleam remove gleeunit
+   gleam add unitest --dev
+   gleam clean
+   ```
 
 2. Open `test/project_test.gleam` and replace `import gleeunit` with `import unitest` and `gleeunit.main()` with `unitest.main()`.
 
@@ -41,12 +41,12 @@ Run with `gleam test`.
 - Test tagging for categorization and filtering
 - Runtime guards for conditional test execution (platform, version checks)
 - CLI filtering by file path, line number, test name, or tag
-- Parallel execution of module groups with configurable worker count
-- Streaming dot (default) or table output format
+- Parallel test execution with configurable worker count
+- Streaming dot (default) or `--trace` output, plus `--slowest <n>` timing summary
 
 ## Why you may not want to use unitest
 
-- It pulls in a lot of extra dependencies to offer the features above.
+- It pulls in more dependencies than gleeunit (for discovery, CLI parsing, and seeded shuffling) and requires `node:worker_threads` (Node, Bun, or Deno 2+) on JavaScript.
 
 ## Future Work?
 
@@ -58,19 +58,38 @@ Run with `gleam test`.
 ```bash
 gleam test                                    # Random order
 gleam test -- --seed 123                      # Reproducible order
-gleam test -- --reporter table                # Table format output
-gleam test -- --reporter table --sort time    # Table sorted by duration (slowest first)
-gleam test -- --reporter table --sort name    # Table sorted alphabetically
-gleam test -- --reporter table --sort time --sort-rev  # Table sorted fastest first
+gleam test -- --trace                         # Print each test as it finishes
+gleam test -- --slowest 5                     # Print the 5 slowest tests in the summary
 gleam test -- test/my_mod_test.gleam          # All tests in file
 gleam test -- test/my_mod_test.gleam:42       # Test at line 42
-gleam test -- --test my_mod_test.fn           # Single test by name
+gleam test -- --test my_mod_test.add_test     # Single test by name
 gleam test -- --tag slow                      # Tests with tag
 gleam test -- test/foo_test.gleam --tag slow  # Combine file + tag
-gleam test -- --workers 4                     # Parallel with 4 module-group workers
+gleam test -- --workers 4                     # Parallel with 4 workers
+gleam test -- --timeout 30000                 # Per-test timeout in milliseconds (0 disables)
+gleam test -- --no-color                      # Disable colored output
 ```
 
-The `test/` prefix can be omitted from file paths: `my_mod_test.gleam` will match `test/my_mod_test.gleam`.
+The `test/` prefix can be omitted from file paths: `my_mod_test.gleam` will match `test/my_mod_test.gleam`. Absolute paths and Windows-style separators (`C:\proj\test\my_mod_test.gleam:42`) also work.
+
+> [!NOTE]
+> On JavaScript, unitest runs tests in `node:worker_threads` workers so synchronous hangs time out as they do on Erlang. Workers are reused across tests, so leaked timers or unhandled rejections after a test returns can crash a later test in the same worker.
+
+## Parallel Execution
+
+Tests run sequentially (`1` worker) by default. Set a different worker count in code with `unitest.workers(count)`:
+
+```gleam
+import unitest
+
+pub fn main() {
+  unitest.defaults()
+  |> unitest.workers(4)
+  |> unitest.run
+}
+```
+
+The `--workers` CLI flag overrides this setting.
 
 ## Tagging Tests
 
@@ -92,13 +111,15 @@ pub fn integration_db_test() {
 
 ## Error Results (Opt-In)
 
-Tests can return `Result(a, e)` instead of `Nil`. When `check_results: True` is enabled, returning `Error(reason)` is treated as a test failure:
+Tests can return `Result(a, e)` instead of `Nil`. With `unitest.check_results(True)`, returning `Error(reason)` fails the test:
 
 ```gleam
-import unitest.{Options}
+import unitest
 
 pub fn main() {
-  unitest.run(Options(..unitest.default_options(), check_results: True))
+  unitest.defaults()
+  |> unitest.check_results(True)
+  |> unitest.run
 }
 
 pub fn validation_test() -> Result(Nil, String) {
@@ -146,14 +167,14 @@ Skipped tests show as `S` in the output.
 Skip certain tags unless explicitly requested:
 
 ```gleam
-import unitest.{Options}
+import unitest
 
 pub fn main() {
-  unitest.run(Options(..unitest.default_options(), ignored_tags: ["slow"]))
+  unitest.defaults()
+  |> unitest.ignored_tags(["slow"])
+  |> unitest.run
 }
 ```
 
 Tests tagged "slow" will show as `S` (skipped).
 Override with `gleam test -- --tag slow`.
-
-Further documentation at [hexdocs.pm/unitest](https://hexdocs.pm/unitest).
