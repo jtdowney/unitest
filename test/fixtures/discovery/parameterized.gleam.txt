@@ -1,0 +1,20 @@
+pub fn ok_test() {
+  Nil
+}
+
+pub fn bad_one_test(x: Int) {
+  x
+}
+
+pub fn bad_two_test(a: Int, b: String) {
+  #(a, b)
+}
+
+fn private_helper_test(x: Int) {
+  x
+}
+
+@target(erlang)
+pub fn erl_bad_test(x: Int) {
+  x
+}
