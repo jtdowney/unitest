@@ -1,5 +1,3 @@
-//// A simple demo module with functions to test.
-
 pub fn add(a: Int, b: Int) -> Int {
   a + b
 }
@@ -27,7 +25,24 @@ pub fn fibonacci(n: Int) -> Int {
   }
 }
 
-/// Calls a non-existent function to demo undefined function errors
 @external(erlang, "nonexistent_module", "nonexistent_function")
 @external(javascript, "./demo_ffi.mjs", "nonexistentFunction")
 pub fn call_undefined() -> Nil
+
+@external(erlang, "demo_ffi", "crash")
+@external(javascript, "./demo_ffi.mjs", "crash")
+pub fn crash() -> Nil
+
+pub fn deep_crash() -> Int {
+  descend(5)
+}
+
+fn descend(depth: Int) -> Int {
+  case depth {
+    0 -> {
+      crash()
+      0
+    }
+    _ -> descend(depth - 1) + 1
+  }
+}

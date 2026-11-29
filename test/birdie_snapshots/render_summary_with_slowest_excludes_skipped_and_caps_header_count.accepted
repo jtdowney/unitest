@@ -1,0 +1,15 @@
+---
+version: 2.0.2
+title: render_summary with slowest excludes skipped and caps header count
+file: ./test/unitest_test.gleam
+test_name: render_summary_with_slowest_excludes_skipped_and_caps_header_count_test
+---
+
+
+Slowest 2 tests:
+  412ms  a.slow_test
+   25ms  b.mid_test
+
+2 passed, no failures, 1 skipped
+Finished in 450ms
+Seed: 7

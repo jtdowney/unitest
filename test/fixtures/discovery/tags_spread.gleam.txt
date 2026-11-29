@@ -1,0 +1,6 @@
+import unitest
+
+pub fn wibble_test() {
+  use <- unitest.tags(["slow", ..more])
+  Nil
+}

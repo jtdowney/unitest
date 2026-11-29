@@ -8,3 +8,7 @@ gleam_stdlib = ">= 0.44.0 and < 2.0.0"
 [dev-dependencies]
 envoy = ">= 1.1.0 and < 2.0.0"
 unitest = { path = ".." }
+
+[javascript.deno]
+allow_read = ["./"]
+allow_env = ["NO_COLOR", "CI", "DATABASE_URL"]

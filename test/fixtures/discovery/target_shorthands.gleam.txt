@@ -1,0 +1,9 @@
+@target(js)
+pub fn js_test() {
+  Nil
+}
+
+@target(erl)
+pub fn erl_test() {
+  Nil
+}

@@ -9,7 +9,7 @@ import envoy
 import gleam/result
 import unitest
 
-@external(erlang, "unitest_guard_demo_ffi", "otp_version")
+@external(erlang, "demo_test_ffi", "otp_version")
 fn otp_version() -> Int {
   0
 }

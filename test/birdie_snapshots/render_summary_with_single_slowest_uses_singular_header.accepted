@@ -1,0 +1,14 @@
+---
+version: 2.0.2
+title: render_summary with single slowest uses singular header
+file: ./test/unitest_test.gleam
+test_name: render_summary_with_single_slowest_uses_singular_header_test
+---
+
+
+Slowest 1 test:
+  42ms  a.only_test
+
+1 passed, no failures
+Finished in 42ms
+Seed: 7

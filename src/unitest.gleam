@@ -2,6 +2,11 @@
 //// ordering (with reproducible seeds), tagging, and CLI filtering.
 
 import argv
+import clip
+import clip/arg
+import clip/flag
+import clip/help
+import clip/opt
 import envoy
 import gleam/bool
 import gleam/int
@@ -11,167 +16,46 @@ import gleam/option.{type Option}
 import gleam/order
 import gleam/result
 import gleam/string
-import gleam_community/ansi
+import gleam/time/duration
 import prng/random
 import simplifile
-import spinner
-import unitest/internal/cli
-import unitest/internal/discover
-import unitest/internal/format_table
-import unitest/internal/runner
+import unitest/internal/discovery
+import unitest/internal/outcome.{type Outcome}
+import unitest/internal/pool
+import unitest/internal/test_failure.{type TestFailure}
+import unitest/internal/utils
 
-const yield_every_n_tests = 5
-
-const parallel_threshold = 50
-
-/// Controls how tests are executed.
-pub type ExecutionMode {
-  /// Runs one test at a time.
-  RunSequential
-  /// Runs tests concurrently within each module.
-  RunAsync
-  /// Runs the given number of module groups simultaneously, each with
-  /// per-module concurrency up to the CPU core count.
-  RunParallel(workers: Int)
-  /// Auto-detects the number of module-group workers. Falls back to
-  /// sequential when the test count is below the parallel threshold.
-  RunParallelAuto
-}
-
-@internal
-pub type ResolvedExecutionMode {
-  ResolvedSequential
-  ResolvedAsync
-  ResolvedParallel(workers: Int)
-}
-
-@internal
-pub type CliAction {
-  RunWithCliOptions(cli.Options)
-  ShowCliMessage(message: String, exit_code: Int)
-}
-
-/// Configuration for the test runner.
-///
-/// Tests with any `ignored_tags` are skipped and reported as `S`.
-/// When `check_results` is `True`, tests returning `Error(reason)`
-/// are treated as failures (default `False`).
-///
-/// ## Example
-///
-/// ```gleam
-/// unitest.run(Options(
-///   ..unitest.default_options(),
-///   ignored_tags: ["slow"],
-///   execution_mode: RunParallelAuto,
-/// ))
-/// ```
-pub type Options {
+/// Configuration for the test run.
+pub opaque type Options {
   Options(
     seed: Option(Int),
     ignored_tags: List(String),
-    test_directory: String,
-    sort_order: cli.SortOrder,
-    sort_reversed: Bool,
     check_results: Bool,
-    execution_mode: ExecutionMode,
+    workers: Int,
+    timeout: duration.Duration,
   )
 }
 
-/// Returns default options with no seed and no ignored tags.
-pub fn default_options() -> Options {
+/// Treat `Error(reason)` returns as failures.
+pub fn check_results(options: Options, check_results: Bool) -> Options {
+  Options(..options, check_results:)
+}
+
+/// Returns default options:
+///
+/// - no fixed seed (random ordering each run)
+/// - no ignored tags
+/// - 1 worker (sequential execution)
+/// - 60 second per-test timeout
+/// - `Error(_)` returns not treated as failures
+pub fn defaults() -> Options {
   Options(
     seed: option.None,
     ignored_tags: [],
-    test_directory: "test",
-    sort_order: cli.NativeSort,
-    sort_reversed: False,
     check_results: False,
-    execution_mode: RunSequential,
+    workers: 1,
+    timeout: duration.seconds(60),
   )
-}
-
-/// Run tests with the given options.
-///
-/// Discovers test files, applies CLI filters, shuffles with the
-/// selected seed, executes, and prints results.
-///
-/// ## CLI Arguments
-///
-/// Pass arguments after `--` when running `gleam test`:
-///
-/// - `<file>` or `<file>:<line>`: Run tests in a file, optionally at a line
-/// - `--test <module.fn>`: Run a single test function
-/// - `--tag <name>`: Run only tests with this tag
-/// - `--seed <int>`: Reproducible ordering
-/// - `--reporter <dot|table>`: Output format (default: dot)
-/// - `--sort <native|time|name>`: Sort order for table reporter
-/// - `--sort-rev`: Reverse sort order
-/// - `--workers <int>`: Parallel module-group workers
-/// - `--no-color`: Disable colored output
-///
-/// ## Example
-///
-/// ```gleam
-/// pub fn main() {
-///   unitest.run(Options(..unitest.default_options(), ignored_tags: ["slow"]))
-/// }
-/// ```
-pub fn run(options: Options) -> Nil {
-  let args = argv.load().arguments
-  run_with_args(args, options)
-}
-
-/// Entry point using default options.
-///
-/// This is a drop-in replacement for `gleeunit.main()`. Call this from your
-/// test file's `main` function if you don't need custom options.
-///
-/// ## Example
-///
-/// ```gleam
-/// pub fn main() {
-///   unitest.main()
-/// }
-/// ```
-pub fn main() -> Nil {
-  run(default_options())
-}
-
-/// Mark a test with a single tag for filtering or skipping.
-///
-/// Use with Gleam's `use` syntax at the start of a test function.
-/// Tags must be string literals for static analysis.
-///
-/// ## Example
-///
-/// ```gleam
-/// pub fn database_integration_test() {
-///   use <- unitest.tag("integration")
-///   // test code here
-/// }
-/// ```
-///
-/// Then run: `gleam test -- --tag integration`
-pub fn tag(_tag: String, next: fn() -> a) -> a {
-  next()
-}
-
-/// Mark a test with multiple tags for filtering or skipping.
-///
-/// Use with Gleam's `use` syntax at the start of a test function.
-/// Tags must be string literals for static analysis.
-///
-/// ## Example
-///
-/// ```gleam
-/// pub fn slow_integration_test() {
-///   use <- unitest.tags(["slow", "integration"])
-///   // test code here
-/// }
-/// ```
-pub fn tags(_tags: List(String), next: fn() -> a) -> a {
-  next()
 }
 
 /// Conditionally skip a test at runtime based on a boolean condition.
@@ -197,82 +81,688 @@ pub fn tags(_tags: List(String), next: fn() -> a) -> a {
 ///   // runs only if both conditions are true
 /// }
 /// ```
-pub fn guard(condition: Bool, next: fn() -> a) -> a {
+pub fn guard(run_if condition: Bool, then next: fn() -> a) -> a {
   bool.lazy_guard(when: !condition, return: skip, otherwise: next)
 }
 
-@external(erlang, "unitest_ffi", "skip")
-@external(javascript, "./unitest_ffi.mjs", "skip")
-fn skip() -> a
+/// Set the tags to skip (reported as `S`).
+pub fn ignored_tags(options: Options, tags: List(String)) -> Options {
+  Options(..options, ignored_tags: tags)
+}
+
+/// Entry point using default options.
+///
+/// This is a drop-in replacement for `gleeunit.main()`. Call this from your
+/// test file's `main` function if you don't need custom options.
+pub fn main() -> Nil {
+  run(defaults())
+}
+
+/// Run tests with the given options.
+///
+/// Discovers test files, applies CLI filters, shuffles with the
+/// selected seed, executes, and prints results.
+pub fn run(options: Options) -> Nil {
+  let args = argv.load().arguments
+  run_with_args(args, options)
+}
+
+/// Set a seed for reproducible test ordering.
+pub fn seed(options: Options, seed: Int) -> Options {
+  Options(..options, seed: option.Some(seed))
+}
+
+/// Mark a test with a single tag for filtering or skipping.
+///
+/// Use with Gleam's `use` syntax at the start of a test function.
+/// Tags must be string literals. Discovery reads them from source, ignores
+/// non-literal arguments when filtering, and prints a warning.
+pub fn tag(_tag: String, next: fn() -> a) -> a {
+  next()
+}
+
+/// Mark a test with multiple tags for filtering or skipping.
+///
+/// Use with Gleam's `use` syntax at the start of a test function.
+/// Tags must be string literals. Discovery reads them from source, ignores
+/// non-literal list elements when filtering, and prints a warning.
+pub fn tags(_tags: List(String), next: fn() -> a) -> a {
+  next()
+}
+
+/// Set the per-test timeout (default 60 seconds). Tests that run past the
+/// limit fail with a timeout error instead of hanging; a zero or negative
+/// duration disables the timeout.
+pub fn timeout(options: Options, timeout: duration.Duration) -> Options {
+  Options(..options, timeout:)
+}
+
+/// Set the number of parallel workers. Values below 1 are clamped to 1.
+pub fn workers(options: Options, count: Int) -> Options {
+  Options(..options, workers: int.max(1, count))
+}
 
 @internal
-pub fn resolve_execution_mode(
-  cli_workers: Option(Int),
-  option_mode: ExecutionMode,
-  runtime_default: Int,
-  runnable_count: Int,
-) -> ResolvedExecutionMode {
-  case cli_workers {
-    option.Some(n) -> ResolvedParallel(n)
-    option.None ->
-      case option_mode {
-        RunSequential -> ResolvedSequential
-        RunAsync -> ResolvedAsync
-        RunParallel(n) -> ResolvedParallel(n)
-        RunParallelAuto ->
-          case runnable_count < parallel_threshold {
-            True -> ResolvedSequential
-            False -> ResolvedParallel(runtime_default)
-          }
-      }
+pub type CliAction {
+  RunWithCliOptions(CliOptions)
+  ShowCliMessage(message: String, exit_code: Int)
+}
+
+@internal
+pub type LocationFilter {
+  AllLocations
+  OnlyTest(module: String, name: String)
+  OnlyFile(path: String)
+  OnlyFileAtLine(path: String, line: Int)
+}
+
+@internal
+pub type Filter {
+  Filter(location: LocationFilter, tag: Option(String))
+}
+
+@internal
+pub type CliOptions {
+  CliOptions(
+    seed: Option(Int),
+    filter: Filter,
+    no_color: Bool,
+    workers: Option(Int),
+    timeout: Option(Int),
+    trace: Bool,
+    slowest: Option(Int),
+  )
+}
+
+@internal
+pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
+  let command =
+    clip.command({
+      use seed_result <- clip.parameter
+      use test_result <- clip.parameter
+      use tag_result <- clip.parameter
+      use no_color <- clip.parameter
+      use workers_result <- clip.parameter
+      use timeout_result <- clip.parameter
+      use trace <- clip.parameter
+      use slowest_result <- clip.parameter
+      use file_result <- clip.parameter
+      #(
+        file_result,
+        seed_result,
+        test_result,
+        tag_result,
+        no_color,
+        workers_result,
+        timeout_result,
+        trace,
+        slowest_result,
+      )
+    })
+    |> clip.opt(
+      opt.new("seed")
+      |> opt.help("Set random seed for reproducible test ordering")
+      |> opt.int
+      |> opt.optional,
+    )
+    |> clip.opt(
+      opt.new("test")
+      |> opt.help("Run a single test (format: wibble/wobble_test.name_test)")
+      |> opt.optional,
+    )
+    |> clip.opt(
+      opt.new("tag")
+      |> opt.help("Run tests with a specific tag")
+      |> opt.optional,
+    )
+    |> clip.flag(flag.new("no-color") |> flag.help("Disable colored output"))
+    |> clip.opt(
+      opt.new("workers")
+      |> opt.help("Run tests in parallel with this many workers")
+      |> opt.int
+      |> opt.optional,
+    )
+    |> clip.opt(
+      opt.new("timeout")
+      |> opt.help("Per-test timeout in milliseconds (0 disables)")
+      |> opt.int
+      |> opt.optional,
+    )
+    |> clip.flag(
+      flag.new("trace") |> flag.help("Print each test as it finishes"),
+    )
+    |> clip.opt(
+      opt.new("slowest")
+      |> opt.help("Print the N slowest tests in the summary")
+      |> opt.int
+      |> opt.optional,
+    )
+    |> clip.arg(
+      arg.new("file")
+      |> arg.help(
+        "Run tests in a specific file (optionally with line number, e.g., file.gleam:10)",
+      )
+      |> arg.optional,
+    )
+
+  use
+    #(
+      #(
+        file_result,
+        seed_result,
+        test_result,
+        tag_result,
+        no_color,
+        workers_result,
+        timeout_result,
+        trace,
+        slowest_result,
+      ),
+      rest,
+    )
+  <- result.try(
+    command
+    |> clip.help(help.simple("unitest", "Simple unit testing framework"))
+    |> clip.parse(args),
+  )
+
+  use <- bool.lazy_guard(when: rest != [], return: fn() {
+    Error("Unexpected arguments: " <> string.join(rest, " "))
+  })
+
+  use location <- result.try(resolve_location(test_result, file_result))
+  use workers <- result.try(validate_minimum(
+    workers_result,
+    1,
+    "Workers must be positive",
+  ))
+  use timeout <- result.try(validate_minimum(
+    timeout_result,
+    0,
+    "Timeout must be zero or positive",
+  ))
+  use slowest <- result.try(validate_minimum(
+    slowest_result,
+    1,
+    "Slowest count must be positive",
+  ))
+  Ok(CliOptions(
+    seed: option.from_result(seed_result),
+    filter: Filter(location:, tag: option.from_result(tag_result)),
+    no_color:,
+    workers:,
+    timeout:,
+    trace:,
+    slowest:,
+  ))
+}
+
+fn validate_minimum(
+  value: Result(Int, Nil),
+  minimum: Int,
+  message: String,
+) -> Result(Option(Int), String) {
+  case value {
+    Ok(n) if n < minimum -> Error(message)
+    _ -> Ok(option.from_result(value))
   }
 }
 
-@external(erlang, "unitest_ffi", "default_workers")
-@external(javascript, "./unitest_ffi.mjs", "defaultWorkers")
-fn default_workers() -> Int
+fn resolve_location(
+  test_result: Result(String, Nil),
+  file_result: Result(String, Nil),
+) -> Result(LocationFilter, String) {
+  case test_result, file_result {
+    Ok(_), Ok(_) -> Error("Cannot combine --test with a file filter")
+    Ok(test_str), Error(Nil) -> parse_test_filter(test_str)
+    Error(Nil), Ok(file_str) -> parse_file_filter(file_str)
+    Error(Nil), Error(Nil) -> Ok(AllLocations)
+  }
+}
 
-fn run_with_args(args: List(String), options: Options) -> Nil {
-  case resolve_cli_action(args) {
-    RunWithCliOptions(cli_opts) -> run_with_cli_opts(cli_opts, options)
-    ShowCliMessage(message, exit_code) -> {
-      io.println_error(message)
+fn parse_test_filter(test_str: String) -> Result(LocationFilter, String) {
+  case string.split_once(test_str, ".") {
+    Ok(#(module, name)) if module != "" && name != "" ->
+      Ok(OnlyTest(module:, name:))
+    _ ->
+      Error(
+        "Invalid --test format: '"
+        <> test_str
+        <> "'. Expected: module/path.function_name",
+      )
+  }
+}
 
-      case exit_code {
-        0 -> Nil
-        _ -> halt(exit_code)
+fn parse_file_filter(file_str: String) -> Result(LocationFilter, String) {
+  let path = string.replace(file_str, "\\", "/")
+  case list.reverse(string.split(path, ":")) {
+    [line_str, first, ..rest] ->
+      case string.contains(line_str, "/") {
+        True -> Ok(OnlyFile(path:))
+        False -> {
+          let path = string.join(list.reverse([first, ..rest]), ":")
+          case int.parse(line_str) {
+            Ok(line) if line > 0 -> Ok(OnlyFileAtLine(path:, line:))
+            Ok(_) ->
+              Error(
+                "Line number must be positive in file filter: '"
+                <> line_str
+                <> "'",
+              )
+            Error(_) ->
+              Error("Invalid line number in file filter: '" <> line_str <> "'")
+          }
+        }
       }
-    }
+    _ -> Ok(OnlyFile(path:))
   }
 }
 
 @internal
 pub fn resolve_cli_action(args: List(String)) -> CliAction {
-  case cli.parse(args) {
+  case parse_cli_args(args) {
     Ok(cli_opts) -> RunWithCliOptions(cli_opts)
     Error(message) ->
-      case wants_help(args) {
+      case list.contains(args, "--help") || list.contains(args, "-h") {
         True -> ShowCliMessage(message, 0)
         False -> ShowCliMessage(message, 1)
       }
   }
 }
 
-fn wants_help(args: List(String)) -> Bool {
-  list.contains(args, "--help") || list.contains(args, "-h")
+@internal
+pub type FailureRecord {
+  FailureRecord(item: discovery.Test, error: TestFailure, duration_ms: Int)
 }
 
-fn run_with_cli_opts(cli_opts: cli.Options, options: Options) -> Nil {
-  let use_color = should_use_color(cli_opts.no_color)
-  let tests = discover.discover_from_fs(options.test_directory)
+@internal
+pub type Report {
+  Report(
+    passed: Int,
+    failed: Int,
+    skipped: Int,
+    failures: List(FailureRecord),
+    slowest: List(outcome.TestResult),
+    seed: Int,
+    runtime_ms: Int,
+  )
+}
 
-  case list.is_empty(tests) {
-    True ->
-      io.println_error(
-        "Warning: no tests found in '" <> options.test_directory <> "'",
+/// Failures from crashes, timeouts, and decode fallbacks carry no source
+/// location. Fall back to the test function's own location from discovery.
+@internal
+pub fn ensure_location(result: outcome.TestResult) -> outcome.TestResult {
+  case result.outcome {
+    outcome.Failed(error) ->
+      outcome.TestResult(
+        ..result,
+        outcome: outcome.Failed(backfill_location(error, result.item)),
       )
-    False -> Nil
+    outcome.Passed | outcome.Skipped -> result
   }
+}
+
+fn backfill_location(error: TestFailure, test_: discovery.Test) -> TestFailure {
+  case error.file, error.line {
+    "", _ | _, 0 ->
+      test_failure.TestFailure(
+        ..error,
+        file: test_.file_path,
+        line: test_.line_span.start_line,
+      )
+    _, _ -> error
+  }
+}
+
+@internal
+pub fn summarize_results(
+  results: List(outcome.TestResult),
+  seed seed: Int,
+  runtime_ms runtime_ms: Int,
+  slowest slowest: Option(Int),
+) -> Report {
+  let #(passed, failed, skipped, failures_rev) =
+    list.fold(results, #(0, 0, 0, []), fn(acc, r: outcome.TestResult) {
+      let #(p, f, s, fails) = acc
+      case r.outcome {
+        outcome.Passed -> #(p + 1, f, s, fails)
+        outcome.Skipped -> #(p, f, s + 1, fails)
+        outcome.Failed(error) -> {
+          let record =
+            FailureRecord(item: r.item, error:, duration_ms: r.duration_ms)
+          #(p, f + 1, s, [record, ..fails])
+        }
+      }
+    })
+  Report(
+    passed:,
+    failed:,
+    skipped:,
+    failures: list.reverse(failures_rev),
+    slowest: select_slowest(results, slowest),
+    seed:,
+    runtime_ms:,
+  )
+}
+
+@internal
+pub fn execute_plan(
+  plan: List(pool.Job),
+  workers: Int,
+  check_results: Bool,
+  timeout_ms: Int,
+  on_result: fn(outcome.TestResult) -> Nil,
+  on_done: fn(List(outcome.TestResult), Int) -> Nil,
+) -> Nil {
+  ffi_execute_pool(
+    plan,
+    workers,
+    check_results,
+    timeout_ms,
+    fn(result) { on_result(ensure_location(result)) },
+    fn(results, runtime_ms) {
+      on_done(list.map(results, ensure_location), runtime_ms)
+    },
+  )
+}
+
+@internal
+pub fn exit_code(report: Report) -> Int {
+  case report.failed > 0 {
+    True -> 1
+    False -> 0
+  }
+}
+
+@internal
+pub fn outcome_char(outcome: Outcome, use_color: Bool) -> String {
+  case outcome {
+    outcome.Passed -> utils.maybe_color(".", use_color, utils.green)
+    outcome.Failed(_) -> utils.maybe_color("F", use_color, utils.red)
+    outcome.Skipped -> utils.maybe_color("S", use_color, utils.yellow)
+  }
+}
+
+@internal
+pub fn format_trace_line(
+  result: outcome.TestResult,
+  use_color: Bool,
+) -> String {
+  let label = case result.outcome {
+    outcome.Passed -> utils.maybe_color("PASS", use_color, utils.green)
+    outcome.Failed(_) -> utils.maybe_color("FAIL", use_color, utils.red)
+    outcome.Skipped -> utils.maybe_color("SKIP", use_color, utils.yellow)
+  }
+  let name = result.item.module <> "." <> result.item.name
+  case result.outcome {
+    outcome.Skipped -> label <> "  " <> name
+    outcome.Passed | outcome.Failed(_) -> {
+      let duration =
+        utils.maybe_color(
+          "(" <> utils.format_duration_ms(result.duration_ms) <> ")",
+          use_color,
+          utils.dim,
+        )
+      label <> "  " <> name <> " " <> duration
+    }
+  }
+}
+
+@internal
+pub fn select_slowest(
+  results: List(outcome.TestResult),
+  count: Option(Int),
+) -> List(outcome.TestResult) {
+  case count {
+    option.None -> []
+    option.Some(n) ->
+      results
+      |> list.filter(fn(r) { r.outcome != outcome.Skipped })
+      |> list.sort(compare_slowest)
+      |> list.take(n)
+  }
+}
+
+fn compare_slowest(
+  a: outcome.TestResult,
+  b: outcome.TestResult,
+) -> order.Order {
+  int.compare(b.duration_ms, a.duration_ms)
+  |> order.lazy_break_tie(fn() { string.compare(a.item.module, b.item.module) })
+  |> order.lazy_break_tie(fn() { string.compare(a.item.name, b.item.name) })
+}
+
+@internal
+pub fn plan(
+  tests: List(discovery.Test),
+  cli_opts: CliOptions,
+  ignored_tags: List(String),
+) -> List(pool.Job) {
+  tests
+  |> list.filter(should_include(_, cli_opts.filter))
+  |> list.map(to_plan_item(_, cli_opts.filter, ignored_tags))
+}
+
+fn should_include(t: discovery.Test, filter: Filter) -> Bool {
+  let location_match = case filter.location {
+    AllLocations -> True
+    OnlyTest(module, name) -> t.module == module && t.name == name
+    OnlyFile(path) -> path_matches(t.file_path, path)
+    OnlyFileAtLine(path, line) ->
+      path_matches(t.file_path, path) && line_in_span(line, t.line_span)
+  }
+
+  let tag_match = case filter.tag {
+    option.None -> True
+    option.Some(tag) -> list.contains(t.tags, tag)
+  }
+
+  location_match && tag_match
+}
+
+fn path_matches(test_path: String, filter_path: String) -> Bool {
+  test_path == filter_path
+  || string.ends_with(test_path, "/" <> filter_path)
+  || case simplifile.resolve(filter_path), simplifile.resolve(test_path) {
+    Ok(resolved_filter), Ok(resolved_test) -> resolved_filter == resolved_test
+    _, _ -> False
+  }
+}
+
+fn line_in_span(line: Int, span: discovery.LineSpan) -> Bool {
+  line >= span.start_line && line <= span.end_line
+}
+
+fn to_plan_item(
+  test_: discovery.Test,
+  filter: Filter,
+  ignored_tags: List(String),
+) -> pool.Job {
+  let has_ignored_tag =
+    list.any(test_.tags, fn(tag) { list.contains(ignored_tags, tag) })
+
+  let should_skip = case filter.tag, filter.location {
+    option.Some(_), _
+    | option.None, OnlyTest(_, _)
+    | option.None, OnlyFileAtLine(_, _)
+    -> False
+    option.None, AllLocations | option.None, OnlyFile(_) -> has_ignored_tag
+  }
+
+  case should_skip {
+    True -> pool.Skip(test_)
+    False -> pool.Run(test_)
+  }
+}
+
+@internal
+pub fn render_summary(report: Report, use_color: Bool) -> String {
+  let slowest_section = case report.slowest {
+    [] -> ""
+    slowest -> render_slowest(slowest) <> "\n"
+  }
+  let status_line = format_status(report.passed, report.failed, use_color)
+  let skipped_line = format_skipped(report.skipped, use_color)
+  let seed_line = "Seed: " <> int.to_string(report.seed)
+  let time_line = "Finished in " <> utils.format_duration_ms(report.runtime_ms)
+
+  let failure_details = case report.failures {
+    [] -> ""
+    failures -> "\n\nFailures:\n" <> render_failures(failures, use_color)
+  }
+
+  [
+    "\n",
+    slowest_section,
+    status_line <> skipped_line,
+    time_line,
+    seed_line,
+    failure_details,
+  ]
+  |> utils.join_present("\n")
+}
+
+fn render_slowest(slowest: List(outcome.TestResult)) -> String {
+  let header = case list.length(slowest) {
+    1 -> "Slowest 1 test:"
+    n -> "Slowest " <> int.to_string(n) <> " tests:"
+  }
+  let entries =
+    list.map(slowest, fn(r) {
+      #(
+        utils.format_duration_ms(r.duration_ms),
+        r.item.module <> "." <> r.item.name,
+      )
+    })
+  let max_width =
+    list.fold(entries, 0, fn(acc, entry) {
+      int.max(acc, string.length(entry.0))
+    })
+  let rows =
+    list.map(entries, fn(entry) {
+      let #(duration, name) = entry
+      "  "
+      <> string.pad_start(duration, to: max_width, with: " ")
+      <> "  "
+      <> name
+    })
+  string.join([header, ..rows], "\n")
+}
+
+fn format_status(passed: Int, failed: Int, use_color: Bool) -> String {
+  let failures = case failed {
+    0 -> "no failures"
+    1 -> "1 failure"
+    _ -> int.to_string(failed) <> " failures"
+  }
+  let text = int.to_string(passed) <> " passed, " <> failures
+
+  let colorize = case failed {
+    0 -> utils.green
+    _ -> utils.red
+  }
+  utils.maybe_color(text, use_color, colorize)
+}
+
+fn format_skipped(skipped: Int, use_color: Bool) -> String {
+  use <- bool.guard(when: skipped == 0, return: "")
+  let text = ", " <> int.to_string(skipped) <> " skipped"
+  utils.maybe_color(text, use_color, utils.yellow)
+}
+
+fn render_failures(failures: List(FailureRecord), use_color: Bool) -> String {
+  failures
+  |> list.index_map(fn(failure, index) {
+    let source = case failure.error.kind {
+      test_failure.Assert(start:, end:, ..)
+      | test_failure.LetAssert(start:, end:, ..) ->
+        test_failure.extract_snippet(failure.error.file, start, end)
+        |> option.from_result
+      test_failure.Panic
+      | test_failure.Todo
+      | test_failure.Timeout(..)
+      | test_failure.Crashed(..)
+      | test_failure.Undef(..)
+      | test_failure.Generic -> option.None
+    }
+
+    test_failure.format_failure(
+      index: index + 1,
+      module: failure.item.module,
+      name: failure.item.name,
+      duration_ms: failure.duration_ms,
+      error: failure.error,
+      source:,
+      use_color:,
+    )
+  })
+  |> string.join("\n\n")
+}
+
+fn run_with_args(args: List(String), options: Options) -> Nil {
+  case resolve_cli_action(args) {
+    RunWithCliOptions(cli_opts) -> run_with_cli_opts(cli_opts, options)
+    ShowCliMessage(message, exit_code) ->
+      case exit_code {
+        0 -> io.println(message)
+        _ -> {
+          io.println_error(message)
+          halt(exit_code)
+        }
+      }
+  }
+}
+
+fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
+  let use_color = should_use_color(cli_opts.no_color)
+  case discovery.from_fs() {
+    Error(error) -> {
+      io.println_error(discovery.format_error(error))
+      halt(1)
+    }
+    Ok(discovered) -> {
+      case discovered.tag_warnings {
+        [] -> Nil
+        warnings -> io.println_error(tag_warning_message(warnings))
+      }
+
+      run_discovered(cli_opts, options, use_color, discovered.tests)
+    }
+  }
+}
+
+fn tag_warning_message(locations: List(String)) -> String {
+  "Warning: non-literal tags are ignored by tag filtering:\n"
+  <> utils.indented_lines(locations)
+}
+
+fn should_use_color(cli_no_color: Bool) -> Bool {
+  resolve_color(cli_no_color, envoy.get("NO_COLOR"))
+}
+
+@internal
+pub fn resolve_color(
+  cli_no_color: Bool,
+  no_color_env: Result(String, Nil),
+) -> Bool {
+  case cli_no_color, no_color_env {
+    True, _ -> False
+    False, Ok(value) -> value == ""
+    False, Error(Nil) -> True
+  }
+}
+
+fn run_discovered(
+  cli_opts: CliOptions,
+  options: Options,
+  use_color: Bool,
+  tests: List(discovery.Test),
+) -> Nil {
+  let unfiltered = cli_opts.filter == Filter(AllLocations, option.None)
+  use <- bool.lazy_guard(when: unfiltered && list.is_empty(tests), return: fn() {
+    io.println_error("Warning: no tests found in test/")
+    halt(0)
+  })
 
   let chosen_seed =
     option.or(cli_opts.seed, options.seed)
@@ -283,263 +773,121 @@ fn run_with_cli_opts(cli_opts: cli.Options, options: Options) -> Nil {
       string.compare(a.module, b.module)
       |> order.break_tie(string.compare(a.name, b.name))
     })
-  let groups = list.chunk(sorted, by: fn(t) { t.module })
   let seed = random.new_seed(chosen_seed)
-  let #(shuffled, _) = random.step(shuffle_by_groups(groups), seed)
+  let #(shuffled, _) = random.step(random.shuffle(sorted), seed)
 
-  let plan = runner.plan(shuffled, cli_opts, options.ignored_tags)
+  let plan = plan(shuffled, cli_opts, options.ignored_tags)
 
-  let sort_order = option.unwrap(cli_opts.sort_order, options.sort_order)
-  let sort_reversed =
-    bool.exclusive_or(cli_opts.sort_reversed, options.sort_reversed)
+  use <- bool.lazy_guard(when: list.is_empty(plan), return: fn() {
+    io.println_error(no_match_message(cli_opts.filter))
+    halt(1)
+  })
 
-  let runnable_count = list.count(plan, runner.is_run)
+  let workers = option.unwrap(cli_opts.workers, options.workers)
+  let timeout_ms =
+    option.unwrap(cli_opts.timeout, duration.to_milliseconds(options.timeout))
 
-  let mode =
-    resolve_execution_mode(
-      cli_opts.workers,
-      options.execution_mode,
-      default_workers(),
-      runnable_count,
-    )
+  let on_result = case cli_opts.trace {
+    True -> fn(result: outcome.TestResult) {
+      io.println(format_trace_line(result, use_color))
+    }
+    False -> fn(result: outcome.TestResult) {
+      io.print(outcome_char(result.outcome, use_color))
+    }
+  }
 
-  execute_and_finish(
+  let on_done = fn(results: List(outcome.TestResult), runtime_ms: Int) {
+    let report =
+      summarize_results(
+        results,
+        seed: chosen_seed,
+        runtime_ms:,
+        slowest: cli_opts.slowest,
+      )
+    let summary = render_summary(report, use_color)
+    let output = case cli_opts.trace {
+      True -> string.drop_start(summary, 1)
+      False -> summary
+    }
+    io.println(output)
+    halt(exit_code(report))
+  }
+
+  execute_plan(
     plan,
-    chosen_seed,
-    mode,
-    use_color,
-    cli_opts.reporter,
-    sort_order,
-    sort_reversed,
+    workers,
     options.check_results,
+    timeout_ms,
+    on_result,
+    on_done,
   )
 }
 
-fn shuffle_by_groups(groups: List(List(a))) -> random.Generator(List(a)) {
-  random.shuffle(groups)
-  |> random.then(fn(shuffled_groups) {
-    list.fold(shuffled_groups, random.constant([]), fn(acc, group) {
-      acc
-      |> random.then(fn(a) {
-        random.shuffle(group)
-        |> random.map(list.append(a, _))
-      })
-    })
+@internal
+pub fn parse_package_name(content: String) -> Result(String, Nil) {
+  string.split(content, "\n")
+  |> list.find_map(fn(line) {
+    use #(key, value) <- result.try(string.split_once(line, "="))
+    use <- bool.guard(when: string.trim(key) != "name", return: Error(Nil))
+    case string.split(value, "\"") {
+      [_, name, _, ..] if name != "" -> Ok(name)
+      _ -> Error(Nil)
+    }
   })
 }
 
-fn execute_and_finish(
-  plan: List(runner.PlanItem),
-  seed: Int,
-  mode: ResolvedExecutionMode,
-  use_color: Bool,
-  reporter: cli.Reporter,
-  sort_order: cli.SortOrder,
-  sort_reversed: Bool,
-  check_results: Bool,
-) -> Nil {
-  case get_package_name() {
-    Error(error) -> {
-      io.println_error(error)
-      halt(1)
-    }
-    Ok(package_name) -> {
-      let platform =
-        runner.Platform(
-          now_ms: now_ms,
-          run_test: fn(t, k) {
-            run_test_async(t, package_name, check_results, k)
-          },
-          start_module_pool: fn(module_groups, pool_workers) {
-            start_module_pool(
-              module_groups,
-              package_name,
-              check_results,
-              pool_workers,
-            )
-          },
-          receive_pool_result: receive_pool_result,
-          print: io.print,
-        )
-
-      let #(on_result, cleanup) =
-        build_on_result_callback(reporter, use_color, sort_order, sort_reversed)
-
-      let on_complete = fn(exec_result: runner.ExecuteResult) {
-        cleanup(exec_result)
-        io.println(runner.render_summary(exec_result.report, use_color))
-        halt(exit_code(exec_result.report))
-      }
-
-      case mode {
-        ResolvedSequential ->
-          runner.execute_sequential(
-            plan,
-            seed,
-            platform,
-            on_result,
-            on_complete,
-          )
-        ResolvedAsync ->
-          runner.execute_pooled(plan, seed, 1, platform, on_result, on_complete)
-        ResolvedParallel(workers) ->
-          runner.execute_pooled(
-            plan,
-            seed,
-            workers,
-            platform,
-            on_result,
-            on_complete,
-          )
-      }
-    }
-  }
-}
-
-type OnResultCallback =
-  fn(runner.TestResult, runner.Progress, fn() -> Nil) -> Nil
-
-type CleanupCallback =
-  fn(runner.ExecuteResult) -> Nil
-
-fn build_on_result_callback(
-  reporter: cli.Reporter,
-  use_color: Bool,
-  sort_order: cli.SortOrder,
-  sort_reversed: Bool,
-) -> #(OnResultCallback, CleanupCallback) {
-  case reporter {
-    cli.DotReporter -> {
-      let on_result = fn(
-        result: runner.TestResult,
-        _progress: runner.Progress,
-        continue,
-      ) {
-        io.print(runner.outcome_char(result.outcome, use_color))
-        continue()
-      }
-      let cleanup = fn(_: runner.ExecuteResult) { Nil }
-      #(on_result, cleanup)
-    }
-    cli.TableReporter -> {
-      let progress_spinner =
-        spinner.new("Running tests...")
-        |> spinner.with_colour(ansi.cyan)
-        |> spinner.start
-
-      let on_result = fn(
-        _result: runner.TestResult,
-        progress: runner.Progress,
-        continue,
-      ) {
-        let text =
-          "Running tests... "
-          <> int.to_string(progress.current)
-          <> "/"
-          <> int.to_string(progress.total)
-        spinner.set_text(progress_spinner, text)
-
-        case progress.current % yield_every_n_tests == 0 {
-          True -> yield_then(continue)
-          False -> continue()
-        }
-      }
-
-      let cleanup = fn(exec_result: runner.ExecuteResult) {
-        spinner.stop(progress_spinner)
-        io.print(format_table.render_table(
-          exec_result.results,
-          use_color,
-          sort_order,
-          sort_reversed,
-        ))
-      }
-
-      #(on_result, cleanup)
-    }
+@internal
+pub fn resolve_package_name(toml_path: String) -> Result(String, String) {
+  case simplifile.read(toml_path) {
+    Error(_) -> Error("Error: Could not read gleam.toml")
+    Ok(content) ->
+      parse_package_name(content)
+      |> result.replace_error("Error: Could not find 'name' in gleam.toml")
   }
 }
 
 @internal
-pub fn exit_code(report: runner.Report) -> Int {
-  case report.failed > 0 {
-    True -> 1
-    False -> 0
+pub fn no_match_message(filter: Filter) -> String {
+  "No tests matched " <> describe_filter(filter)
+}
+
+fn describe_filter(filter: Filter) -> String {
+  [describe_location(filter.location), describe_tag(filter.tag)]
+  |> utils.join_present(" and ")
+}
+
+fn describe_location(location: LocationFilter) -> String {
+  case location {
+    AllLocations -> ""
+    OnlyTest(module:, name:) -> "test " <> module <> "." <> name
+    OnlyFile(path:) -> "file " <> path
+    OnlyFileAtLine(path:, line:) ->
+      "file " <> path <> ":" <> int.to_string(line)
   }
 }
 
-fn should_use_color(cli_no_color: Bool) -> Bool {
-  !cli_no_color && result.is_error(envoy.get("NO_COLOR"))
+fn describe_tag(tag: Option(String)) -> String {
+  case tag {
+    option.None -> ""
+    option.Some(tag) -> "tag " <> tag
+  }
 }
 
-@external(erlang, "unitest_ffi", "now_ms")
-@external(javascript, "./unitest_ffi.mjs", "nowMs")
-fn now_ms() -> Int
-
-@external(erlang, "unitest_ffi", "run_test_async")
-@external(javascript, "./unitest_ffi.mjs", "runTestAsync")
-fn run_test_async(
-  t: discover.Test,
-  package_name: String,
-  check_results: Bool,
-  k: fn(runner.Outcome) -> Nil,
-) -> Nil
-
-@external(erlang, "unitest_ffi", "start_module_pool")
-@external(javascript, "./unitest_ffi.mjs", "startModulePool")
-fn start_module_pool(
-  module_groups: List(List(discover.Test)),
-  package_name: String,
-  check_results: Bool,
+@external(erlang, "unitest_ffi", "execute_pool")
+@external(javascript, "./unitest_ffi.mjs", "executePool")
+fn ffi_execute_pool(
+  jobs: List(pool.Job),
   workers: Int,
+  check_results: Bool,
+  timeout_ms: Int,
+  on_result: fn(outcome.TestResult) -> Nil,
+  on_done: fn(List(outcome.TestResult), Int) -> Nil,
 ) -> Nil
-
-@external(erlang, "unitest_ffi", "receive_pool_result")
-@external(javascript, "./unitest_ffi.mjs", "receivePoolResult")
-fn receive_pool_result(callback: fn(runner.PoolResult) -> Nil) -> Nil
-
-@target(erlang)
-fn yield_then(next: fn() -> Nil) -> Nil {
-  next()
-}
-
-@target(javascript)
-@external(javascript, "./unitest_ffi.mjs", "yieldThen")
-fn yield_then(next: fn() -> Nil) -> Nil
 
 @external(erlang, "erlang", "halt")
 @external(javascript, "./unitest_ffi.mjs", "halt")
 fn halt(code: Int) -> Nil
 
-fn get_package_name() -> Result(String, String) {
-  simplifile.read("gleam.toml")
-  |> resolve_package_name
-}
-
-@internal
-pub fn parse_package_name(content: String) -> Result(String, Nil) {
-  content
-  |> string.split("\n")
-  |> list.find_map(parse_name_line)
-}
-
-fn parse_name_line(line: String) -> Result(String, Nil) {
-  use #(key, value) <- result.try(string.split_once(line, "="))
-  use <- bool.guard(when: string.trim(key) != "name", return: Error(Nil))
-  case string.split(value, "\"") {
-    [_, name, ..] -> Ok(name)
-    _ -> Error(Nil)
-  }
-}
-
-@internal
-pub fn resolve_package_name(
-  toml_result: Result(String, a),
-) -> Result(String, String) {
-  case toml_result {
-    Ok(content) ->
-      parse_package_name(content)
-      |> result.replace_error("Error: Could not find 'name' in gleam.toml")
-    Error(_) -> Error("Error: Could not read gleam.toml")
-  }
-}
+@external(erlang, "unitest_ffi", "skip")
+@external(javascript, "./unitest_ffi.mjs", "skip")
+fn skip() -> a
