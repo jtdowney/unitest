@@ -262,7 +262,10 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     )
   <- result.try(
     command
-    |> clip.help(help.simple("unitest", "Simple unit testing framework"))
+    |> clip.help(help.simple(
+      "unitest",
+      "Test runner with random ordering, tagging, and CLI filtering",
+    ))
     |> clip.parse(args),
   )
 
