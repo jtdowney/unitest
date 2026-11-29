@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - Unreleased
+
+### Added
+
+- Per-test timeouts (default 60 seconds): tests that run past the limit fail with
+  `Test timed out after <n>ms` instead of hanging. Configure with
+  `--timeout <ms>` (0 disables) or `unitest.timeout(duration)`. Both Erlang and
+  JavaScript run tests in isolated workers, so synchronous hangs time out on
+  both targets
+- `--trace` flag to stream each test's result and duration as it finishes
+- `--slowest <n>` flag to list the `n` slowest tests in the summary
+- `unitest.workers(count)` builder and `--workers <n>` flag to configure
+  parallel execution (defaults to `1` worker)
+- Process crashes report the reason and a stack trace filtered to user code;
+  calls to undefined functions report as `module:function/arity`
+- File filters accept absolute paths and Windows-style separators
+  (`C:\proj\test\my_mod_test.gleam:42`)
+
+### Changed
+
+- Breaking: `Options` is now opaque. Replace
+  `Options(..unitest.default_options(), ...)` record updates with
+  `unitest.defaults()` piped through builder functions: `seed`,
+  `ignored_tags`, `check_results`, `workers`, and `timeout`
+- Breaking: a filter that matches no tests now exits 1 with
+  `No tests matched ...` instead of running an empty suite
+- Breaking: combining `--test` with a file filter, or passing unrecognized CLI
+  arguments, now exits 1 with an error
+- Breaking: test discovery now fails and exits 1 on unreadable directories or
+  files, Glance parse errors, or public `*_test` functions with parameters on
+  the active `@target`
+- Breaking: JavaScript execution now requires `node:worker_threads` (Node, Bun,
+  or Deno 2+) and fails immediately if it is unavailable
+- Erlang runs each test in its own process (up to `N` concurrent, default `1`);
+  JavaScript runs tests on `N` reusable worker threads pulling from a shared
+  queue, replacing a worker after a crash or timeout
+- Test ordering now uses a flat `random.shuffle` instead of module-group
+  shuffling, so a given `--seed` produces a different order than 1.x
+
+### Removed
+
+- Breaking: `default_options()` and the `test_directory` option; test
+  discovery always scans `test/`
+- Breaking: the `--module <name>` flag; pass the file instead
+- Breaking: `--reporter`, `--sort`, and `--sort-rev` CLI flags, and
+  `ExecutionMode`, `execution_mode`, `SortOrder`, `table_reporter`,
+  `sort_order`, and `sort_reversed`
+
+### Fixed
+
+- Use singular "failure" in the summary line when exactly one test fails
+
 ## [1.6.1] - 2026-09-18
 
 ### Changed
