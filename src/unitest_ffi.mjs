@@ -1,54 +1,53 @@
-import { SKIP_SYMBOL, runTestRaw } from "./unitest_common_ffi.mjs";
+import { Worker } from "node:worker_threads";
+
 import {
-  decode_test_run_result as decodeTestRunResult,
-  make_crash_error as makeCrashError,
-} from "./unitest/internal/js_decode.mjs";
-import { PoolResult$PoolResult as poolResult } from "./unitest/internal/runner.mjs";
+  Result$Error$0,
+  Result$isError,
+  Result$Ok$0,
+  toList,
+} from "./gleam.mjs";
+import { resolve_package_name as resolvePackageName } from "./unitest.mjs";
+import {
+  from_dynamic as decodeTestRunResult,
+  parse_js_stack as parseJsStack,
+} from "./unitest/internal/outcome.mjs";
+import {
+  for_each_action as forEachAction,
+  init as poolInit,
+  on_test_finished as onTestFinished,
+  on_test_started as onTestStarted,
+  on_worker_exited as onWorkerExited,
+  on_worker_ready as onWorkerReady,
+  on_worker_timed_out as onWorkerTimedOut,
+} from "./unitest/internal/pool.mjs";
 
-function formatError(err) {
-  return err == null ? String(err) : err.message || String(err);
+const SKIP_SYMBOL = Symbol.for("gleam_unitest_skip");
+const MIN_LOAD_TIMEOUT_MS = 10_000;
+
+function nowMs() {
+  return Math.round(performance.now());
 }
 
-function detectRuntime() {
-  if (typeof Deno !== "undefined") return "deno";
-  if (typeof process !== "undefined") return "node";
-  return null;
-}
-
-const runtime = detectRuntime();
-
-const nodeOs = runtime === "node" ? await import("node:os") : null;
-const nodeWorkerThreads =
-  runtime === "node" ? await import("node:worker_threads") : null;
-
-export function defaultWorkers() {
-  if (nodeOs) {
-    const count =
-      typeof nodeOs.availableParallelism === "function"
-        ? nodeOs.availableParallelism()
-        : nodeOs.cpus().length;
-    return Math.max(1, count | 0);
+export function newlinePositions(source) {
+  const positions = [];
+  for (
+    let i = source.indexOf("\n");
+    i !== -1;
+    i = source.indexOf("\n", i + 1)
+  ) {
+    positions.push(i);
   }
-  return 1;
-}
 
-export function nowMs() {
-  return Date.now();
+  return toList(positions);
 }
 
 export function halt(code) {
-  if (runtime === "node") {
-    process.exitCode = code;
-  } else if (runtime === "deno") {
-    Deno.exitCode = code;
-  }
-}
-
-export function yieldThen(next) {
-  if (typeof setImmediate !== "undefined") {
-    setImmediate(() => next());
+  if (typeof Deno !== "undefined") {
+    Deno.exit(code);
   } else {
-    setTimeout(() => next(), 0);
+    process.stdout.write("", () =>
+      process.stderr.write("", () => process.exit(code)),
+    );
   }
 }
 
@@ -56,226 +55,171 @@ export function skip() {
   throw { [SKIP_SYMBOL]: true };
 }
 
-async function runTest(test, packageName, checkResults) {
-  const moduleUrl = new URL(
-    `../${packageName}/${test.module}.mjs`,
-    import.meta.url,
-  ).href;
-  const raw = await runTestRaw(moduleUrl, test.name, checkResults);
-  return decodeTestRunResult(raw);
-}
-
-export function runTestAsync(test, packageName, checkResults, next) {
-  runTest(test, packageName, checkResults)
-    .then((result) => {
-      next(result);
-    })
-    .catch((err) => {
-      next(makeCrashError(formatError(err)));
-    });
-}
-
-let poolResultQueue = [];
-let poolWaitingCallback = null;
-
-function deliverPoolResult(pr) {
-  if (poolWaitingCallback) {
-    const cb = poolWaitingCallback;
-    poolWaitingCallback = null;
-    cb(pr);
-  } else {
-    poolResultQueue.push(pr);
-  }
-}
-
-export function startModulePool(
-  moduleGroups,
-  packageName,
-  checkResults,
+export function executePool(
+  jobs,
   workers,
-) {
-  poolResultQueue = [];
-  poolWaitingCallback = null;
-
-  if (nodeWorkerThreads) {
-    try {
-      startWithWorkerThreads(moduleGroups, packageName, checkResults, workers);
-    } catch {
-      startWithPromises(moduleGroups, packageName, checkResults, workers);
-    }
-  } else {
-    startWithPromises(moduleGroups, packageName, checkResults, workers);
-  }
-}
-
-function startWithPromises(moduleGroups, packageName, checkResults, workers) {
-  const queue = moduleGroups.toArray().map((g) => g.toArray());
-  let inFlight = 0;
-  const limit = Math.max(1, workers | 0);
-  const testLimit = defaultWorkers();
-
-  const pump = () => {
-    while (inFlight < limit && queue.length > 0) {
-      const tests = queue.shift();
-      inFlight += 1;
-
-      let testInFlight = 0;
-      let testIndex = 0;
-      let completed = 0;
-
-      const pumpTests = () => {
-        while (testInFlight < testLimit && testIndex < tests.length) {
-          const test = tests[testIndex++];
-          testInFlight += 1;
-          const start = nowMs();
-          runTest(test, packageName, checkResults)
-            .then((result) => {
-              deliverPoolResult(poolResult(test, result, nowMs() - start));
-            })
-            .catch((err) => {
-              const msg = formatError(err);
-              deliverPoolResult(
-                poolResult(test, makeCrashError(msg), nowMs() - start),
-              );
-            })
-            .finally(() => {
-              testInFlight -= 1;
-              completed += 1;
-              if (completed === tests.length) {
-                inFlight -= 1;
-                pump();
-              } else {
-                pumpTests();
-              }
-            });
-        }
-      };
-      pumpTests();
-    }
-  };
-
-  pump();
-}
-
-function startWithWorkerThreads(
-  moduleGroups,
-  packageName,
   checkResults,
-  workers,
+  timeoutMs,
+  onResult,
+  onDone,
 ) {
-  const { Worker } = nodeWorkerThreads;
-  const queue = moduleGroups.toArray().map((g) => g.toArray());
-  const limit = Math.max(1, workers | 0);
-  const workerCount = Math.min(limit, queue.length);
-
-  if (workerCount === 0) return;
+  const pkg = resolvePackageName("gleam.toml");
+  if (Result$isError(pkg)) {
+    process.stderr.write(`${Result$Error$0(pkg)}\n`);
+    halt(1);
+    return;
+  }
+  const packageName = Result$Ok$0(pkg);
 
   const workerUrl = new URL("./unitest_worker_ffi.mjs", import.meta.url);
+  const workersById = new Map();
+  let state = null;
+  let halting = false;
 
-  let dispatchIndex = 0;
-  const allTests = queue.flat();
-  const batches = [];
-  let globalIdx = 0;
-  for (const group of queue) {
-    batches.push({ tests: group, globalStartIndex: globalIdx });
-    globalIdx += group.length;
+  function retireWorker(workerId) {
+    const entry = workersById.get(workerId);
+    if (!entry) {
+      return null;
+    }
+    workersById.delete(workerId);
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    return entry;
   }
 
-  let workerFailures = 0;
-  const maxWorkerFailures = 3;
+  function step(update) {
+    const [nextState, actions] = update(state);
+    state = nextState;
+    forEachAction(actions, onResult, spawnWorker, runTest, killWorker, onDone);
+  }
 
-  function dispatch(w) {
-    if (dispatchIndex >= batches.length) {
-      w.terminate();
+  function handleCrash(entry, workerId, reason, stack) {
+    if (workersById.get(workerId) !== entry) {
       return;
     }
-    const batchIdx = dispatchIndex++;
-    const batch = batches[batchIdx];
-    w._pendingTests = new Set(batch.tests);
-    w._pendingCount = batch.tests.length;
-
-    for (let i = 0; i < batch.tests.length; i++) {
-      const test = batch.tests[i];
-      w.postMessage({
-        type: "run",
-        testIndex: batch.globalStartIndex + i,
-        moduleUrl: new URL(
-          `../${packageName}/${test.module}.mjs`,
-          import.meta.url,
-        ).href,
-        fnName: test.name,
-        checkResults,
-      });
-    }
+    retireWorker(workerId);
+    step((s) => onWorkerExited(s, workerId, reason, stack, nowMs()));
   }
 
-  function handleWorkerDeath(w, reason) {
-    if (w._dead) return;
-    w._dead = true;
-
-    if (w._pendingTests && w._pendingTests.size > 0) {
-      for (const test of w._pendingTests) {
-        deliverPoolResult(poolResult(test, makeCrashError(reason), 0));
-      }
-      w._pendingTests = null;
+  function spawnWorker(workerId) {
+    if (halting) {
+      return;
     }
-
-    workerFailures++;
-    if (workerFailures >= maxWorkerFailures) {
-      const remaining = batches.slice(dispatchIndex);
-      dispatchIndex = batches.length;
-      if (remaining.length > 0) {
-        const fakeGroups = {
-          toArray: () => remaining.map((b) => ({ toArray: () => b.tests })),
-        };
-        startWithPromises(fakeGroups, packageName, checkResults, workers);
-      }
-    } else if (dispatchIndex < batches.length) {
-      spawnWorker();
+    let worker;
+    try {
+      worker = new Worker(workerUrl, { type: "module" });
+    } catch (err) {
+      halting = true;
+      process.stderr.write(
+        `Error: Failed to start test worker: ${err?.message || String(err)}\n`,
+      );
+      halt(1);
+      return;
     }
-  }
+    const entry = { worker, timer: null, callId: null, timeoutMs: 0 };
+    workersById.set(workerId, entry);
 
-  function spawnWorker() {
-    const w = new Worker(workerUrl, { type: "module" });
-
-    w.on("message", (msg) => {
+    worker.on("message", (msg) => {
+      if (workersById.get(workerId) !== entry) {
+        return;
+      }
       if (msg.type === "ready") {
-        dispatch(w);
+        step((s) => onWorkerReady(s, workerId, nowMs()));
+      } else if (msg.type === "started") {
+        if (msg.callId !== entry.callId) {
+          return;
+        }
+        clearTimeout(entry.timer);
+        entry.timer = null;
+        state = onTestStarted(state, workerId, msg.callId, nowMs());
+        if (entry.timeoutMs > 0) {
+          const callId = entry.callId;
+          entry.timer = setTimeout(() => {
+            if (workersById.get(workerId) !== entry) {
+              return;
+            }
+            step((s) => onWorkerTimedOut(s, workerId, callId, nowMs()));
+          }, entry.timeoutMs);
+        }
       } else if (msg.type === "result") {
-        const test = allTests[msg.testIndex];
-        if (w._pendingTests) {
-          w._pendingTests.delete(test);
+        clearTimeout(entry.timer);
+        entry.timer = null;
+        entry.callId = null;
+        entry.timeoutMs = 0;
+        const outcome = decodeTestRunResult(msg.result);
+        const now = nowMs();
+        step((s) => onTestFinished(s, workerId, msg.callId, outcome, now, now));
+      }
+    });
+
+    worker.on("error", (err) => {
+      const reason = `Worker crashed: ${err?.message || String(err)}`;
+      const stack = parseJsStack(
+        typeof err?.stack === "string" ? err.stack : "",
+      );
+      handleCrash(entry, workerId, reason, stack);
+    });
+
+    worker.on("exit", (code) => {
+      handleCrash(
+        entry,
+        workerId,
+        `Worker exited unexpectedly with code ${code}`,
+        toList([]),
+      );
+    });
+  }
+
+  function runTest(
+    workerId,
+    callId,
+    moduleName,
+    fnName,
+    testCheckResults,
+    testTimeoutMs,
+  ) {
+    const entry = workersById.get(workerId);
+    if (!entry) {
+      return;
+    }
+    entry.callId = callId;
+    entry.timeoutMs = testTimeoutMs;
+    if (testTimeoutMs > 0) {
+      const loadTimeoutMs = Math.max(testTimeoutMs, MIN_LOAD_TIMEOUT_MS);
+      entry.timer = setTimeout(() => {
+        if (workersById.get(workerId) !== entry || entry.callId !== callId) {
+          return;
         }
-        deliverPoolResult(
-          poolResult(test, decodeTestRunResult(msg.result), msg.durationMs),
+        killWorker(workerId);
+        step((s) =>
+          onWorkerExited(
+            s,
+            workerId,
+            `Timed out loading module ${moduleName} after ${loadTimeoutMs}ms`,
+            toList([]),
+            nowMs(),
+          ),
         );
-        w._pendingCount -= 1;
-        if (w._pendingCount === 0) {
-          dispatch(w);
-        }
-      }
-    });
-
-    w.on("error", (err) => {
-      handleWorkerDeath(w, "Worker crashed: " + (err.message || String(err)));
-    });
-
-    w.on("exit", (code) => {
-      if (code !== 0) {
-        handleWorkerDeath(w, "Worker exited unexpectedly with code " + code);
-      }
+      }, loadTimeoutMs);
+    }
+    entry.worker.postMessage({
+      type: "run",
+      callId,
+      moduleUrl: new URL(`../${packageName}/${moduleName}.mjs`, import.meta.url)
+        .href,
+      moduleName,
+      fnName,
+      checkResults: testCheckResults,
     });
   }
 
-  for (let i = 0; i < workerCount; i++) {
-    spawnWorker();
+  function killWorker(workerId) {
+    const entry = retireWorker(workerId);
+    if (entry) {
+      entry.worker.unref();
+      entry.worker.terminate().catch(() => {});
+    }
   }
-}
 
-export function receivePoolResult(callback) {
-  if (poolResultQueue.length > 0) {
-    callback(poolResultQueue.shift());
-  } else {
-    poolWaitingCallback = callback;
-  }
+  step(() => poolInit(jobs, workers, checkResults, timeoutMs, nowMs()));
 }

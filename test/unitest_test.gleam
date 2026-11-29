@@ -1,49 +1,130 @@
+import birdie
+import gleam/int
 import gleam/list
-import gleam/option
+import gleam/option.{type Option}
+import gleam/string
+import simplifile
+import temporary
 import unitest
-import unitest/internal/cli
-import unitest/internal/runner
+import unitest/internal/discovery
+import unitest/internal/outcome.{type Outcome}
+import unitest/internal/pool
+import unitest/internal/test_failure.{type TestFailure}
 
 pub fn main() -> Nil {
   unitest.main()
 }
 
-fn default_cli_opts() -> cli.Options {
-  cli.Options(
+fn default_opts() -> unitest.CliOptions {
+  unitest.CliOptions(
     seed: option.None,
-    filter: cli.Filter(location: cli.AllLocations, tag: option.None),
+    filter: unitest.Filter(location: unitest.AllLocations, tag: option.None),
     no_color: False,
-    reporter: cli.DotReporter,
-    sort_order: option.None,
-    sort_reversed: False,
     workers: option.None,
+    timeout: option.None,
+    trace: False,
+    slowest: option.None,
   )
+}
+
+fn make_result(
+  item: discovery.Test,
+  outcome: Outcome,
+  duration_ms: Int,
+) -> outcome.TestResult {
+  outcome.TestResult(item:, outcome:, duration_ms:)
+}
+
+fn generic_failure(message: String) -> TestFailure {
+  test_failure.TestFailure(
+    message:,
+    file: "",
+    line: 0,
+    kind: test_failure.Generic,
+  )
+}
+
+fn make_test(
+  module: String,
+  name: String,
+  tags: List(String),
+) -> discovery.Test {
+  make_test_at(
+    module:,
+    name:,
+    tags:,
+    path: "test/" <> module <> ".gleam",
+    start_line: 1,
+    end_line: 100,
+  )
+}
+
+fn make_test_at(
+  module module: String,
+  name name: String,
+  tags tags: List(String),
+  path path: String,
+  start_line start_line: Int,
+  end_line end_line: Int,
+) -> discovery.Test {
+  discovery.Test(
+    module:,
+    name:,
+    tags:,
+    file_path: path,
+    line_span: discovery.LineSpan(start_line, end_line),
+  )
+}
+
+fn make_cli_opts(
+  location: unitest.LocationFilter,
+  tag: Option(String),
+) -> unitest.CliOptions {
+  unitest.CliOptions(..default_opts(), filter: unitest.Filter(location:, tag:))
+}
+
+fn resolve_package_name_with_content(
+  content: String,
+) -> Result(String, String) {
+  let assert Ok(result) = {
+    use dir <- temporary.create(temporary.directory())
+    let path = dir <> "/gleam.toml"
+    let assert Ok(Nil) = simplifile.write(to: path, contents: content)
+    unitest.resolve_package_name(path)
+  }
+  result
+}
+
+pub fn exit_code_one_when_failures_test() {
+  let report =
+    unitest.Report(
+      passed: 4,
+      failed: 1,
+      skipped: 0,
+      failures: [],
+      slowest: [],
+      seed: 1,
+      runtime_ms: 100,
+    )
+  assert unitest.exit_code(report) == 1
 }
 
 pub fn exit_code_zero_when_no_failures_test() {
   let report =
-    runner.Report(
+    unitest.Report(
       passed: 5,
       failed: 0,
       skipped: 1,
       failures: [],
+      slowest: [],
       seed: 1,
       runtime_ms: 100,
     )
   assert unitest.exit_code(report) == 0
 }
 
-pub fn exit_code_one_when_failures_test() {
-  let report =
-    runner.Report(
-      passed: 4,
-      failed: 1,
-      skipped: 0,
-      failures: [],
-      seed: 1,
-      runtime_ms: 100,
-    )
-  assert unitest.exit_code(report) == 1
+pub fn parse_package_name_empty_content_returns_error_test() {
+  assert unitest.parse_package_name("") == Error(Nil)
 }
 
 pub fn parse_package_name_extracts_name_test() {
@@ -51,28 +132,9 @@ pub fn parse_package_name_extracts_name_test() {
   assert unitest.parse_package_name(content) == Ok("unitest")
 }
 
-pub fn parse_package_name_with_leading_whitespace_test() {
-  let content = "  name = \"mypackage\"\n"
-  assert unitest.parse_package_name(content) == Ok("mypackage")
-}
-
 pub fn parse_package_name_finds_first_name_line_test() {
   let content = "description = \"test\"\nname = \"found\"\nother = \"stuff\""
   assert unitest.parse_package_name(content) == Ok("found")
-}
-
-pub fn parse_package_name_missing_name_returns_error_test() {
-  let content = "version = \"1.0.0\"\ndescription = \"no name here\""
-  assert unitest.parse_package_name(content) == Error(Nil)
-}
-
-pub fn parse_package_name_malformed_line_returns_error_test() {
-  let content = "name = noquotes"
-  assert unitest.parse_package_name(content) == Error(Nil)
-}
-
-pub fn parse_package_name_empty_content_returns_error_test() {
-  assert unitest.parse_package_name("") == Error(Nil)
 }
 
 pub fn parse_package_name_ignores_key_with_name_prefix_test() {
@@ -80,28 +142,31 @@ pub fn parse_package_name_ignores_key_with_name_prefix_test() {
   assert unitest.parse_package_name(content) == Ok("realpkg")
 }
 
-pub fn resolve_package_name_returns_name_for_valid_content_test() {
-  assert unitest.resolve_package_name(Ok(
-      "name = \"unitest\"\nversion = \"1.0.0\"",
-    ))
-    == Ok("unitest")
+pub fn parse_package_name_malformed_line_returns_error_test() {
+  let content = "name = noquotes"
+  assert unitest.parse_package_name(content) == Error(Nil)
 }
 
-pub fn resolve_package_name_returns_read_error_test() {
-  assert unitest.resolve_package_name(Error(Nil))
-    == Error("Error: Could not read gleam.toml")
+pub fn parse_package_name_missing_name_returns_error_test() {
+  let content = "version = \"1.0.0\"\ndescription = \"no name here\""
+  assert unitest.parse_package_name(content) == Error(Nil)
 }
 
-pub fn resolve_package_name_returns_parse_error_test() {
-  assert unitest.resolve_package_name(Ok("version = \"1.0.0\""))
-    == Error("Error: Could not find 'name' in gleam.toml")
+pub fn parse_package_name_with_leading_whitespace_test() {
+  let content = "  name = \"mypackage\"\n"
+  assert unitest.parse_package_name(content) == Ok("mypackage")
 }
 
-pub fn resolve_cli_action_runs_valid_args_test() {
-  assert unitest.resolve_cli_action(["--workers", "4"])
-    == unitest.RunWithCliOptions(
-      cli.Options(..default_cli_opts(), workers: option.Some(4)),
-    )
+pub fn resolve_cli_action_keeps_help_non_fatal_test() {
+  let assert Error(help_text) = unitest.parse_cli_args(["--help"])
+  assert unitest.resolve_cli_action(["--help"])
+    == unitest.ShowCliMessage(message: help_text, exit_code: 0)
+}
+
+pub fn resolve_cli_action_keeps_short_help_non_fatal_test() {
+  let assert Error(help_text) = unitest.parse_cli_args(["-h"])
+  assert unitest.resolve_cli_action(["-h"])
+    == unitest.ShowCliMessage(message: help_text, exit_code: 0)
 }
 
 pub fn resolve_cli_action_marks_validation_errors_fatal_test() {
@@ -109,94 +174,959 @@ pub fn resolve_cli_action_marks_validation_errors_fatal_test() {
     == unitest.ShowCliMessage(message: "Workers must be positive", exit_code: 1)
 }
 
-pub fn resolve_cli_action_keeps_help_non_fatal_test() {
-  let assert Error(help_text) = cli.parse(["--help"])
-  assert unitest.resolve_cli_action(["--help"])
-    == unitest.ShowCliMessage(message: help_text, exit_code: 0)
-}
-
-pub fn default_options_returns_expected_defaults_test() {
-  let opts = unitest.default_options()
-  assert opts.seed == option.None
-  assert list.is_empty(opts.ignored_tags)
-  assert opts.test_directory == "test"
-  assert opts.sort_order == cli.NativeSort
-  assert opts.sort_reversed == False
-  assert opts.check_results == False
-  assert opts.execution_mode == unitest.RunSequential
-}
-
-pub fn resolve_execution_mode_cli_workers_override_test() {
-  assert unitest.resolve_execution_mode(
-      option.Some(8),
-      unitest.RunSequential,
-      16,
-      100,
+pub fn resolve_cli_action_runs_valid_args_test() {
+  assert unitest.resolve_cli_action(["--workers", "4"])
+    == unitest.RunWithCliOptions(
+      unitest.CliOptions(..default_opts(), workers: option.Some(4)),
     )
-    == unitest.ResolvedParallel(8)
 }
 
-pub fn resolve_execution_mode_uses_option_mode_test() {
-  assert unitest.resolve_execution_mode(option.None, unitest.RunAsync, 16, 100)
-    == unitest.ResolvedAsync
-}
-
-pub fn resolve_execution_mode_sequential_passthrough_test() {
-  assert unitest.resolve_execution_mode(
-      option.None,
-      unitest.RunSequential,
-      16,
-      100,
+pub fn resolve_package_name_returns_name_for_valid_file_test() {
+  assert resolve_package_name_with_content(
+      "name = \"unitest\"\nversion = \"1.0.0\"",
     )
-    == unitest.ResolvedSequential
+    == Ok("unitest")
 }
 
-pub fn resolve_execution_mode_parallel_passthrough_test() {
-  assert unitest.resolve_execution_mode(
-      option.None,
-      unitest.RunParallel(4),
-      16,
-      100,
-    )
-    == unitest.ResolvedParallel(4)
+pub fn resolve_package_name_returns_parse_error_test() {
+  assert resolve_package_name_with_content("version = \"1.0.0\"")
+    == Error("Error: Could not find 'name' in gleam.toml")
 }
 
-pub fn resolve_execution_mode_auto_above_threshold_resolves_to_parallel_test() {
-  assert unitest.resolve_execution_mode(
-      option.None,
-      unitest.RunParallelAuto,
-      12,
-      100,
+pub fn resolve_package_name_returns_read_error_test() {
+  assert unitest.resolve_package_name(
+      "/nonexistent-unitest-dir-for-test/gleam.toml",
     )
-    == unitest.ResolvedParallel(12)
+    == Error("Error: Could not read gleam.toml")
 }
 
-pub fn resolve_execution_mode_auto_below_threshold_downgrades_to_sequential_test() {
-  assert unitest.resolve_execution_mode(
-      option.None,
-      unitest.RunParallelAuto,
-      12,
-      10,
+pub fn file_and_tag_combined_test() {
+  let result = unitest.parse_cli_args(["test/foo.gleam", "--tag", "slow"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFile("test/foo.gleam"),
+      tag: option.Some("slow"),
     )
-    == unitest.ResolvedSequential
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
 }
 
-pub fn resolve_execution_mode_explicit_parallel_ignores_threshold_test() {
-  assert unitest.resolve_execution_mode(
-      option.None,
-      unitest.RunParallel(4),
-      16,
-      10,
+pub fn file_with_seed_test() {
+  let result = unitest.parse_cli_args(["test/foo.gleam", "--seed", "42"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFile("test/foo.gleam"),
+      tag: option.None,
     )
-    == unitest.ResolvedParallel(4)
+  assert result
+    == Ok(unitest.CliOptions(..default_opts(), seed: option.Some(42), filter:))
 }
 
-pub fn resolve_execution_mode_cli_workers_override_ignores_threshold_test() {
-  assert unitest.resolve_execution_mode(
-      option.Some(4),
-      unitest.RunParallelAuto,
-      16,
-      10,
+pub fn parse_accepts_timeout_test() {
+  let assert Ok(opts) = unitest.parse_cli_args(["--timeout", "5000"])
+  assert opts.timeout == option.Some(5000)
+}
+
+pub fn parse_accepts_zero_timeout_test() {
+  let assert Ok(opts) = unitest.parse_cli_args(["--timeout", "0"])
+  assert opts.timeout == option.Some(0)
+}
+
+pub fn parse_defaults_timeout_to_none_test() {
+  let assert Ok(opts) = unitest.parse_cli_args([])
+  assert opts.timeout == option.None
+}
+
+pub fn parse_empty_args_test() {
+  let result = unitest.parse_cli_args([])
+  assert result == Ok(default_opts())
+}
+
+pub fn parse_file_backslash_relative_path_test() {
+  let result = unitest.parse_cli_args(["test\\foo_test.gleam:10"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFileAtLine(path: "test/foo_test.gleam", line: 10),
+      tag: option.None,
     )
-    == unitest.ResolvedParallel(4)
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_invalid_line_test() {
+  let result = unitest.parse_cli_args(["foo_test.gleam:abc"])
+  assert result == Error("Invalid line number in file filter: 'abc'")
+}
+
+pub fn parse_file_negative_line_test() {
+  let result = unitest.parse_cli_args(["foo_test.gleam:-5"])
+  assert result == Error("Line number must be positive in file filter: '-5'")
+}
+
+pub fn parse_file_positional_arg_test() {
+  let result = unitest.parse_cli_args(["test/foo_test.gleam"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFile("test/foo_test.gleam"),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_relative_path_test() {
+  let result = unitest.parse_cli_args(["foo_test.gleam:10"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFileAtLine(path: "foo_test.gleam", line: 10),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_windows_absolute_path_test() {
+  let result = unitest.parse_cli_args(["C:\\proj\\test\\foo_test.gleam"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFile("C:/proj/test/foo_test.gleam"),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_windows_absolute_path_with_line_test() {
+  let result = unitest.parse_cli_args(["C:\\proj\\test\\foo_test.gleam:42"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFileAtLine(
+        path: "C:/proj/test/foo_test.gleam",
+        line: 42,
+      ),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_with_line_positional_test() {
+  let result = unitest.parse_cli_args(["test/foo_test.gleam:42"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFileAtLine(path: "test/foo_test.gleam", line: 42),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_file_zero_line_test() {
+  let result = unitest.parse_cli_args(["foo_test.gleam:0"])
+  assert result == Error("Line number must be positive in file filter: '0'")
+}
+
+pub fn parse_no_color_flag_test() {
+  let result = unitest.parse_cli_args(["--no-color"])
+  assert result == Ok(unitest.CliOptions(..default_opts(), no_color: True))
+}
+
+pub fn parse_rejects_conflicting_file_and_test_filter_test() {
+  assert unitest.parse_cli_args(["baz.gleam", "--test", "foo.bar_test"])
+    == Error("Cannot combine --test with a file filter")
+}
+
+pub fn parse_trace_and_slowest_flags_test() {
+  let assert Ok(opts) = unitest.parse_cli_args(["--trace", "--slowest", "5"])
+  assert opts.trace == True
+  assert opts.slowest == option.Some(5)
+}
+
+pub fn parse_rejects_non_positive_slowest_test() {
+  assert unitest.parse_cli_args(["--slowest", "0"])
+    == Error("Slowest count must be positive")
+  assert unitest.parse_cli_args(["--slowest", "-2"])
+    == Error("Slowest count must be positive")
+}
+
+pub fn parse_rejects_invalid_test_filters_test() {
+  let invalid_inputs = ["foo_test", "some/module", "foo.", ".bar_test", "."]
+  list.each(invalid_inputs, fn(input) {
+    assert unitest.parse_cli_args(["--test", input])
+      == Error(
+        "Invalid --test format: '"
+        <> input
+        <> "'. Expected: module/path.function_name",
+      )
+  })
+}
+
+pub fn parse_rejects_negative_timeout_test() {
+  assert unitest.parse_cli_args(["--timeout", "-1"])
+    == Error("Timeout must be zero or positive")
+}
+
+pub fn parse_rejects_non_positive_workers_test() {
+  let invalid_inputs = ["0", "-1"]
+  list.each(invalid_inputs, fn(input) {
+    assert unitest.parse_cli_args(["--workers", input])
+      == Error("Workers must be positive")
+  })
+}
+
+pub fn parse_rejects_unexpected_arguments_test() {
+  assert unitest.parse_cli_args(["--reporter", "table"])
+    == Error("Unexpected arguments: --reporter")
+  assert unitest.parse_cli_args(["test/a_test.gleam", "test/b_test.gleam"])
+    == Error("Unexpected arguments: test/b_test.gleam")
+  assert unitest.parse_cli_args(["--seed=123"])
+    == Error("Unexpected arguments: --seed=123")
+}
+
+pub fn parse_seed_test() {
+  let result = unitest.parse_cli_args(["--seed", "123"])
+  assert result
+    == Ok(unitest.CliOptions(..default_opts(), seed: option.Some(123)))
+}
+
+pub fn parse_tag_filter_test() {
+  let result = unitest.parse_cli_args(["--tag", "slow"])
+  let filter =
+    unitest.Filter(location: unitest.AllLocations, tag: option.Some("slow"))
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_test_filter_test() {
+  let result = unitest.parse_cli_args(["--test", "foo/bar_test.some_test"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyTest(module: "foo/bar_test", name: "some_test"),
+      tag: option.None,
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_workers_test() {
+  let result = unitest.parse_cli_args(["--workers", "4"])
+  assert result
+    == Ok(unitest.CliOptions(..default_opts(), workers: option.Some(4)))
+}
+
+pub fn seed_combined_with_filter_test() {
+  let result = unitest.parse_cli_args(["--seed", "42", "--tag", "slow"])
+  let filter =
+    unitest.Filter(location: unitest.AllLocations, tag: option.Some("slow"))
+  assert result
+    == Ok(unitest.CliOptions(..default_opts(), seed: option.Some(42), filter:))
+}
+
+pub fn test_takes_precedence_over_tag_test() {
+  let result =
+    unitest.parse_cli_args(["--test", "foo.bar_test", "--tag", "slow"])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyTest(module: "foo", name: "bar_test"),
+      tag: option.Some("slow"),
+    )
+  assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn format_trace_line_formats_pass_fail_skip_test() {
+  let t = make_test("my/mod", "work_test", [])
+  assert unitest.format_trace_line(make_result(t, outcome.Passed, 0), False)
+    == "PASS  my/mod.work_test (< 1ms)"
+  assert unitest.format_trace_line(
+      make_result(t, outcome.Failed(generic_failure("x")), 14),
+      False,
+    )
+    == "FAIL  my/mod.work_test (14ms)"
+  assert unitest.format_trace_line(make_result(t, outcome.Skipped, 0), False)
+    == "SKIP  my/mod.work_test"
+}
+
+pub fn render_summary_with_slowest_excludes_skipped_and_caps_header_count_test() {
+  let r1 = make_result(make_test("b", "mid_test", []), outcome.Passed, 25)
+  let r2 = make_result(make_test("a", "slow_test", []), outcome.Passed, 412)
+  let r3 = make_result(make_test("c", "skip_test", []), outcome.Skipped, 999)
+  let slowest = unitest.select_slowest([r1, r2, r3], option.Some(5))
+  let report =
+    unitest.Report(
+      passed: 2,
+      failed: 0,
+      skipped: 1,
+      failures: [],
+      slowest:,
+      seed: 7,
+      runtime_ms: 450,
+    )
+  let rendered = unitest.render_summary(report, False)
+  assert string.contains(
+    rendered,
+    "Slowest 2 tests:\n  412ms  a.slow_test\n   25ms  b.mid_test",
+  )
+}
+
+pub fn render_summary_with_single_slowest_uses_singular_header_test() {
+  let r1 = make_result(make_test("a", "only_test", []), outcome.Passed, 42)
+  let slowest = unitest.select_slowest([r1], option.Some(1))
+  let report =
+    unitest.Report(
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      failures: [],
+      slowest:,
+      seed: 7,
+      runtime_ms: 42,
+    )
+  let rendered = unitest.render_summary(report, False)
+  assert string.contains(rendered, "Slowest 1 test:\n  42ms  a.only_test")
+}
+
+pub fn select_slowest_breaks_ties_deterministically_by_module_and_name_test() {
+  let r1 = make_result(make_test("b", "z_test", []), outcome.Passed, 50)
+  let r2 = make_result(make_test("a", "b_test", []), outcome.Passed, 50)
+  let r3 = make_result(make_test("a", "a_test", []), outcome.Passed, 50)
+  let slowest = unitest.select_slowest([r1, r2, r3], option.Some(3))
+  assert list.map(slowest, fn(r) { #(r.item.module, r.item.name) })
+    == [#("a", "a_test"), #("a", "b_test"), #("b", "z_test")]
+}
+
+pub fn select_slowest_returns_empty_when_all_tests_skipped_test() {
+  let skipped = make_result(make_test("a", "s_test", []), outcome.Skipped, 0)
+  assert unitest.select_slowest([skipped], option.Some(3)) == []
+}
+
+pub fn ensure_location_backfills_missing_file_and_line_test() {
+  let t =
+    make_test_at(
+      module: "foo",
+      name: "bad_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 17,
+      end_line: 24,
+    )
+  let result = make_result(t, outcome.Failed(generic_failure("boom")), 5)
+  let normalized = unitest.ensure_location(result)
+  let assert outcome.Failed(error) = normalized.outcome
+  assert error.file == "test/foo.gleam"
+  assert error.line == 17
+}
+
+pub fn ensure_location_backfills_when_only_line_is_zero_test() {
+  let t =
+    make_test_at(
+      module: "foo",
+      name: "bad_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 9,
+      end_line: 12,
+    )
+  let partial =
+    test_failure.TestFailure(
+      message: "boom",
+      file: "test/other.gleam",
+      line: 0,
+      kind: test_failure.Generic,
+    )
+  let normalized =
+    unitest.ensure_location(make_result(t, outcome.Failed(partial), 5))
+  let assert outcome.Failed(error) = normalized.outcome
+  assert error.file == "test/foo.gleam"
+  assert error.line == 9
+}
+
+pub fn ensure_location_preserves_populated_location_test() {
+  let t = make_test("foo", "bad_test", [])
+  let located =
+    test_failure.TestFailure(
+      message: "boom",
+      file: "test/exact.gleam",
+      line: 42,
+      kind: test_failure.Generic,
+    )
+  let normalized =
+    unitest.ensure_location(make_result(t, outcome.Failed(located), 5))
+  let assert outcome.Failed(error) = normalized.outcome
+  assert error.file == "test/exact.gleam"
+  assert error.line == 42
+}
+
+pub fn ensure_location_leaves_passed_and_skipped_unchanged_test() {
+  let t = make_test("foo", "ok_test", [])
+  let passed = make_result(t, outcome.Passed, 3)
+  let skipped = make_result(t, outcome.Skipped, 0)
+  assert unitest.ensure_location(passed) == passed
+  assert unitest.ensure_location(skipped) == skipped
+}
+
+pub fn summarize_results_counts_outcomes_and_populates_metadata_test() {
+  let t1 = make_test("foo", "a_test", [])
+  let t2 = make_test("foo", "b_test", [])
+  let t3 = make_test("foo", "c_test", ["slow"])
+  let t4 = make_test("foo", "d_test", [])
+  let results = [
+    make_result(t1, outcome.Passed, 12),
+    make_result(t2, outcome.Failed(generic_failure("bad")), 35),
+    make_result(t3, outcome.Skipped, 0),
+    make_result(t4, outcome.Passed, 80),
+  ]
+
+  let report =
+    unitest.summarize_results(
+      results,
+      seed: 42,
+      runtime_ms: 150,
+      slowest: option.Some(2),
+    )
+
+  assert report.passed == 2
+  assert report.failed == 1
+  assert report.skipped == 1
+  assert report.seed == 42
+  assert report.runtime_ms == 150
+  assert list.map(report.slowest, fn(r) { r.item.name }) == ["d_test", "b_test"]
+}
+
+pub fn summarize_results_preserves_failure_order_test() {
+  let t1 =
+    make_test_at(
+      module: "m",
+      name: "first_fail_test",
+      tags: [],
+      path: "test/m.gleam",
+      start_line: 10,
+      end_line: 15,
+    )
+  let t2 = make_test("m", "second_fail_test", [])
+  let located =
+    test_failure.TestFailure(
+      message: "exact",
+      file: "test/exact.gleam",
+      line: 77,
+      kind: test_failure.Generic,
+    )
+  let results = [
+    make_result(t1, outcome.Failed(generic_failure("first")), 5),
+    make_result(t2, outcome.Failed(located), 8),
+  ]
+
+  let report =
+    unitest.summarize_results(
+      results,
+      seed: 7,
+      runtime_ms: 20,
+      slowest: option.None,
+    )
+
+  let assert [f1, f2] = report.failures
+  assert f1.item == t1
+  assert f1.error.message == "first"
+  assert f1.duration_ms == 5
+  assert f2.item == t2
+  assert f2.error.message == "exact"
+  assert f2.error.file == "test/exact.gleam"
+  assert f2.error.line == 77
+  assert f2.duration_ms == 8
+}
+
+pub fn summarize_results_handles_many_skips_without_overflow_test() {
+  let results =
+    int.range(from: 0, to: 5000, with: [], run: fn(acc, i) {
+      [
+        make_result(
+          make_test("m", "t" <> int.to_string(i) <> "_test", []),
+          outcome.Skipped,
+          0,
+        ),
+        ..acc
+      ]
+    })
+
+  let report =
+    unitest.summarize_results(
+      results,
+      seed: 1,
+      runtime_ms: 2,
+      slowest: option.Some(3),
+    )
+
+  assert report.passed == 0
+  assert report.failed == 0
+  assert report.skipped == 5000
+  assert report.slowest == []
+}
+
+pub fn file_and_tag_combined_by_name_test() {
+  let t1 = make_test("foo", "slow_test", ["slow"])
+  let t2 = make_test("foo", "fast_test", [])
+  let t3 = make_test("bar", "slow_test", ["slow"])
+
+  let result =
+    unitest.plan(
+      [t1, t2, t3],
+      make_cli_opts(unitest.OnlyFile("foo.gleam"), option.Some("slow")),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn file_and_tag_combined_includes_matching_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "slow_test",
+      tags: ["slow"],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+  let t2 =
+    make_test_at(
+      module: "foo",
+      name: "fast_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 25,
+      end_line: 35,
+    )
+
+  let result =
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(unitest.OnlyFile("test/foo.gleam"), option.Some("slow")),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn file_and_tag_excludes_wrong_file_test() {
+  let t1 =
+    make_test_at(
+      module: "bar",
+      name: "slow_test",
+      tags: ["slow"],
+      path: "test/bar.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(unitest.OnlyFile("test/foo.gleam"), option.Some("slow")),
+      [],
+    )
+
+  assert list.is_empty(result)
+}
+
+pub fn file_and_tag_excludes_wrong_tag_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "fast_test",
+      tags: ["fast"],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(unitest.OnlyFile("test/foo.gleam"), option.Some("slow")),
+      [],
+    )
+
+  assert list.is_empty(result)
+}
+
+pub fn file_at_line_filter_matches_span_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "first_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+  let t2 =
+    make_test_at(
+      module: "foo",
+      name: "second_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 25,
+      end_line: 35,
+    )
+
+  let result =
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(
+        unitest.OnlyFileAtLine(path: "test/foo.gleam", line: 15),
+        option.None,
+      ),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn file_at_line_no_match_returns_empty_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "a_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(
+        unitest.OnlyFileAtLine(path: "test/foo.gleam", line: 50),
+        option.None,
+      ),
+      [],
+    )
+
+  assert list.is_empty(result)
+}
+
+pub fn ignored_tags_cause_skip_test() {
+  let t1 = make_test("foo", "fast_test", [])
+  let t2 = make_test("foo", "slow_test", ["slow"])
+
+  let result =
+    unitest.plan([t1, t2], make_cli_opts(unitest.AllLocations, option.None), [
+      "slow",
+    ])
+
+  assert result == [pool.Run(t1), pool.Skip(t2)]
+}
+
+pub fn only_file_resolves_explicit_paths_test() {
+  let assert Ok(cwd) = simplifile.current_directory()
+  let assert Ok(project) = list.last(string.split(cwd, "/"))
+  let t1 =
+    make_test_at(
+      module: "wibble",
+      name: "a_test",
+      tags: [],
+      path: "test/wibble.gleam",
+      start_line: 1,
+      end_line: 5,
+    )
+  let t2 =
+    make_test_at(
+      module: "sub/wibble",
+      name: "b_test",
+      tags: [],
+      path: "test/sub/wibble.gleam",
+      start_line: 1,
+      end_line: 5,
+    )
+  let plan_for = fn(path) {
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(unitest.OnlyFile(path), option.None),
+      [],
+    )
+  }
+
+  assert plan_for(cwd <> "/test/wibble.gleam") == [pool.Run(t1)]
+  assert plan_for(cwd <> "//test/./wibble.gleam") == [pool.Run(t1)]
+  assert plan_for("./test/wibble.gleam") == [pool.Run(t1)]
+  assert plan_for("../" <> project <> "/test/wibble.gleam") == [pool.Run(t1)]
+  assert plan_for("./wibble.gleam") == []
+  assert plan_for(cwd <> "/wibble.gleam") == []
+  assert plan_for("wibble.gleam") == [pool.Run(t1), pool.Run(t2)]
+}
+
+pub fn parse_file_path_with_colon_test() {
+  assert unitest.parse_cli_args(["/srv/a:b/proj/test/wibble.gleam"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        filter: unitest.Filter(
+          location: unitest.OnlyFile("/srv/a:b/proj/test/wibble.gleam"),
+          tag: option.None,
+        ),
+      ),
+    )
+}
+
+pub fn parse_file_path_with_colon_and_line_test() {
+  assert unitest.parse_cli_args(["/srv/a:b/proj/test/wibble.gleam:42"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        filter: unitest.Filter(
+          location: unitest.OnlyFileAtLine(
+            path: "/srv/a:b/proj/test/wibble.gleam",
+            line: 42,
+          ),
+          tag: option.None,
+        ),
+      ),
+    )
+}
+
+pub fn only_file_absolute_path_outside_project_filter_test() {
+  let t1 =
+    make_test_at(
+      module: "wibble",
+      name: "a_test",
+      tags: [],
+      path: "test/wibble.gleam",
+      start_line: 1,
+      end_line: 5,
+    )
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(
+        unitest.OnlyFile("/does/not/exist/test/wibble.gleam"),
+        option.None,
+      ),
+      [],
+    )
+
+  assert result == []
+}
+
+pub fn only_file_filter_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "a_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+  let t2 =
+    make_test_at(
+      module: "bar",
+      name: "b_test",
+      tags: [],
+      path: "test/bar.gleam",
+      start_line: 5,
+      end_line: 15,
+    )
+
+  let result =
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(unitest.OnlyFile("test/foo.gleam"), option.None),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn only_file_relative_path_filter_test() {
+  let t1 =
+    make_test_at(
+      module: "foo",
+      name: "a_test",
+      tags: [],
+      path: "test/foo.gleam",
+      start_line: 10,
+      end_line: 20,
+    )
+
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(unitest.OnlyFile("foo.gleam"), option.None),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn only_tag_filter_test() {
+  let t1 = make_test("foo", "fast_test", [])
+  let t2 = make_test("foo", "slow_test", ["slow"])
+
+  let result =
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(unitest.AllLocations, option.Some("slow")),
+      [],
+    )
+
+  assert result == [pool.Run(t2)]
+}
+
+pub fn only_test_filter_test() {
+  let t1 = make_test("foo", "a_test", [])
+  let t2 = make_test("foo", "b_test", [])
+
+  let result =
+    unitest.plan(
+      [t1, t2],
+      make_cli_opts(unitest.OnlyTest("foo", "a_test"), option.None),
+      [],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn no_match_message_describes_tag_filter_test() {
+  let filter =
+    unitest.Filter(location: unitest.AllLocations, tag: option.Some("slow"))
+  assert unitest.no_match_message(filter) == "No tests matched tag slow"
+}
+
+pub fn no_match_message_describes_file_filter_test() {
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFile("test/foo_test.gleam"),
+      tag: option.None,
+    )
+  assert unitest.no_match_message(filter)
+    == "No tests matched file test/foo_test.gleam"
+}
+
+pub fn no_match_message_describes_test_filter_test() {
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyTest(module: "foo/bar_test", name: "a_test"),
+      tag: option.None,
+    )
+  assert unitest.no_match_message(filter)
+    == "No tests matched test foo/bar_test.a_test"
+}
+
+pub fn no_match_message_combines_file_and_tag_test() {
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyFileAtLine(path: "test/foo_test.gleam", line: 42),
+      tag: option.Some("slow"),
+    )
+  assert unitest.no_match_message(filter)
+    == "No tests matched file test/foo_test.gleam:42 and tag slow"
+}
+
+pub fn outcome_char_maps_variants_test() {
+  assert unitest.outcome_char(outcome.Passed, False) == "."
+  assert unitest.outcome_char(outcome.Failed(generic_failure("error")), False)
+    == "F"
+  assert unitest.outcome_char(outcome.Skipped, False) == "S"
+}
+
+pub fn plan_all_with_no_filter_test() {
+  let t1 = make_test("foo", "a_test", [])
+  let t2 = make_test("foo", "b_test", [])
+
+  let result =
+    unitest.plan([t1, t2], make_cli_opts(unitest.AllLocations, option.None), [])
+
+  assert result == [pool.Run(t1), pool.Run(t2)]
+}
+
+pub fn render_summary_multiple_failures_with_skipped_test() {
+  let first_failure =
+    unitest.FailureRecord(
+      item: make_test("foo", "bad_test", []),
+      error: test_failure.TestFailure(
+        message: "boom",
+        file: "test/foo.gleam",
+        line: 12,
+        kind: test_failure.Generic,
+      ),
+      duration_ms: 5,
+    )
+  let second_failure =
+    unitest.FailureRecord(
+      item: make_test("bar", "worse_test", []),
+      error: test_failure.TestFailure(
+        message: "",
+        file: "test/bar.gleam",
+        line: 30,
+        kind: test_failure.Timeout(timeout_ms: 1000),
+      ),
+      duration_ms: 1000,
+    )
+  let report =
+    unitest.Report(
+      passed: 3,
+      failed: 2,
+      skipped: 2,
+      failures: [first_failure, second_failure],
+      slowest: [],
+      seed: 99,
+      runtime_ms: 250,
+    )
+  unitest.render_summary(report, False)
+  |> birdie.snap("render_summary with multiple failures and skipped")
+}
+
+pub fn render_summary_no_failures_test() {
+  let report =
+    unitest.Report(
+      passed: 5,
+      failed: 0,
+      skipped: 0,
+      failures: [],
+      slowest: [],
+      seed: 12_345,
+      runtime_ms: 100,
+    )
+  unitest.render_summary(report, False)
+  |> birdie.snap("render_summary with no failures")
+}
+
+pub fn render_summary_one_failure_test() {
+  let failure =
+    unitest.FailureRecord(
+      item: make_test("foo", "bad_test", []),
+      error: test_failure.TestFailure(
+        message: "boom",
+        file: "test/foo.gleam",
+        line: 12,
+        kind: test_failure.Generic,
+      ),
+      duration_ms: 5,
+    )
+  let report =
+    unitest.Report(
+      passed: 2,
+      failed: 1,
+      skipped: 0,
+      failures: [failure],
+      slowest: [],
+      seed: 42,
+      runtime_ms: 100,
+    )
+  unitest.render_summary(report, False)
+  |> birdie.snap("render_summary with one failure")
+}
+
+pub fn tag_filter_overrides_ignored_tags_test() {
+  let t1 = make_test("foo", "slow_test", ["slow"])
+
+  let result =
+    unitest.plan(
+      [t1],
+      make_cli_opts(unitest.AllLocations, option.Some("slow")),
+      [
+        "slow",
+      ],
+    )
+
+  assert result == [pool.Run(t1)]
+}
+
+pub fn resolve_color_treats_empty_no_color_env_as_enabled_test() {
+  assert unitest.resolve_color(False, Error(Nil)) == True
+  assert unitest.resolve_color(False, Ok("")) == True
+  assert unitest.resolve_color(False, Ok("1")) == False
+  assert unitest.resolve_color(True, Error(Nil)) == False
+  assert unitest.resolve_color(True, Ok("")) == False
 }

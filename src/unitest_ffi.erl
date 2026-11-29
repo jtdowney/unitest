@@ -1,373 +1,214 @@
 -module(unitest_ffi).
 
 -export([
-    run_test_async/4,
-    now_ms/0,
-    skip/0,
-    default_workers/0,
-    start_module_pool/4,
-    receive_pool_result/1
+    execute_pool/6,
+    skip/0
 ]).
 
--include_lib("unitest/include/unitest@internal@runner_PoolResult.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_TestFailure.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_Assert.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_LetAssert.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_BinaryOperator.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_FunctionCall.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_OtherExpression.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_AssertedExpr.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_Literal.hrl").
--include_lib("unitest/include/unitest@internal@test_failure_Expression.hrl").
-
-get_file(Map) ->
-    maps:get(file, Map, <<"">>).
-
-get_module(Map) ->
-    maps:get(module, Map, <<"">>).
-
-get_function(Map) ->
-    maps:get(function, Map, <<"">>).
-
-get_line(Map) ->
-    maps:get(line, Map, 0).
-
-get_start(Map) ->
-    maps:get(start, Map, 0).
-
-get_end(Map) ->
-    maps:get('end', Map, 0).
-
-%% Throw a skip exception to signal guard-based test skip
 skip() ->
     throw({gleam_unitest, skip}).
 
-%% Run a test function and return passed, skipped, or {failed, TestFailure}
-%% Test is a Gleam record: {test, Module, Name, Tags, FilePath, LineSpan}
-%% CheckResults: when true, treat Error results as test failures
-run_test({test, ModuleBin, NameBin, _Tags, _FilePath, _LineSpan}, CheckResults) ->
+now_ms() ->
+    erlang:monotonic_time(millisecond).
+
+execute_pool(Jobs, Workers, CheckResults, TimeoutMs, OnResult, OnDone) ->
+    {State, Actions} = unitest@internal@pool:init(Jobs, Workers, CheckResults, TimeoutMs, now_ms()),
+    Driver = #{
+        by_id => #{},
+        by_pid => #{},
+        on_result => OnResult,
+        on_done => OnDone
+    },
+    run_driver(State, Actions, Driver),
+    nil.
+
+run_driver(State, [], #{by_id := ById, by_pid := ByPid} = Driver) ->
+    RecvTimeout =
+        case unitest@internal@pool:next_timeout_ms(State, now_ms()) of
+            none -> infinity;
+            {some, Ms} -> Ms
+        end,
+    receive
+        {test_outcome, Pid, CallId, Outcome, CompletedAt} ->
+            case maps:find(Pid, ByPid) of
+                {ok, WorkerId} ->
+                    #{WorkerId := {Pid, MonRef, Deadline}} = ById,
+                    demonitor(MonRef, [flush]),
+                    Driver1 = remove_worker(WorkerId, Pid, Driver),
+                    Now = now_ms(),
+                    {State1, Actions} =
+                        case Deadline =/= infinity andalso CompletedAt >= Deadline of
+                            true ->
+                                unitest@internal@pool:on_worker_timed_out(
+                                    State, WorkerId, CallId, Now
+                                );
+                            false ->
+                                unitest@internal@pool:on_test_finished(
+                                    State, WorkerId, CallId, Outcome, CompletedAt, Now
+                                )
+                        end,
+                    run_driver(State1, Actions, Driver1);
+                error ->
+                    run_driver(State, [], Driver)
+            end;
+        {'DOWN', _MonRef, process, Pid, Reason} when is_map_key(Pid, ByPid) ->
+            flush_test_outcome(Pid),
+            #{Pid := WorkerId} = ByPid,
+            Driver1 = remove_worker(WorkerId, Pid, Driver),
+            {State1, Actions} =
+                unitest@internal@pool:on_worker_exited(
+                    State, WorkerId, inspect_term(Reason), [], now_ms()
+                ),
+            run_driver(State1, Actions, Driver1)
+    after RecvTimeout ->
+        {State1, Actions} = unitest@internal@pool:on_timeout_tick(State, now_ms()),
+        run_driver(State1, Actions, Driver)
+    end;
+run_driver(State, [{emit_result, TR} | Rest], #{on_result := OnResult} = Driver) ->
+    OnResult(TR),
+    run_driver(State, Rest, Driver);
+run_driver(State, [{spawn_worker, WorkerId} | Rest], Driver) ->
+    {State1, More} = unitest@internal@pool:on_worker_ready(State, WorkerId, now_ms()),
+    run_driver(State1, More ++ Rest, Driver);
+run_driver(
+    State,
+    [{run_test, WorkerId, CallId, ModuleBin, NameBin, CheckResults, TimeoutMs} | Rest],
+    Driver
+) ->
+    Parent = self(),
+    Start = now_ms(),
+    Deadline =
+        case TimeoutMs =< 0 of
+            true -> infinity;
+            false -> Start + TimeoutMs
+        end,
+    State1 = unitest@internal@pool:on_test_started(State, WorkerId, CallId, Start),
+    {Pid, MonRef} = spawn_monitor(fun() ->
+        Outcome = run_test(ModuleBin, NameBin, CheckResults),
+        Parent ! {test_outcome, self(), CallId, Outcome, now_ms()}
+    end),
+    Driver1 = add_worker(WorkerId, Pid, MonRef, Deadline, Driver),
+    run_driver(State1, Rest, Driver1);
+run_driver(State, [{kill_worker, WorkerId} | Rest], #{by_id := ById} = Driver) ->
+    case maps:find(WorkerId, ById) of
+        {ok, {Pid, MonRef, _Deadline}} ->
+            kill_and_flush(Pid, MonRef),
+            run_driver(State, Rest, remove_worker(WorkerId, Pid, Driver));
+        error ->
+            run_driver(State, Rest, Driver)
+    end;
+run_driver(_State, [{finish, Results, RuntimeMs} | _Rest], #{on_done := OnDone}) ->
+    OnDone(Results, RuntimeMs),
+    ok.
+
+add_worker(WorkerId, Pid, MonRef, Deadline, #{by_id := ById, by_pid := ByPid} = Driver) ->
+    Driver#{
+        by_id := maps:put(WorkerId, {Pid, MonRef, Deadline}, ById),
+        by_pid := maps:put(Pid, WorkerId, ByPid)
+    }.
+
+remove_worker(WorkerId, Pid, #{by_id := ById, by_pid := ByPid} = Driver) ->
+    Driver#{
+        by_id := maps:remove(WorkerId, ById),
+        by_pid := maps:remove(Pid, ByPid)
+    }.
+
+kill_and_flush(Pid, MonRef) ->
+    exit(Pid, kill),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> ok
+    end,
+    flush_test_outcome(Pid).
+
+flush_test_outcome(Pid) ->
+    receive
+        {test_outcome, Pid, _, _, _} -> flush_test_outcome(Pid)
+    after 0 -> ok
+    end.
+
+run_test(ModuleBin, NameBin, CheckResults) ->
     ModuleConverted = binary:replace(ModuleBin, <<"/">>, <<"@">>, [global]),
     Module = erlang:binary_to_atom(ModuleConverted, utf8),
     Name = erlang:binary_to_atom(NameBin, utf8),
     try Module:Name() of
         {error, Reason} when CheckResults =:= true ->
-            Message = iolist_to_binary([<<"Test returned Error: ">>, gleam@string:inspect(Reason)]),
-            {failed, generic_failure(Message)};
+            unitest@internal@outcome:error_return(gleam@string:inspect(Reason));
         _ ->
             passed
     catch
-        throw:{gleam_unitest, skip} ->
+        {gleam_unitest, skip} ->
             skipped;
-        error:Reason:Stack ->
-            {failed, parse_gleam_error(Reason, Stack)};
-        throw:Reason:Stack ->
-            {failed, parse_gleam_error(Reason, Stack)};
-        exit:Reason:Stack ->
-            {failed, parse_gleam_error(Reason, Stack)}
+        _Class:Reason:Stack ->
+            parse_error(Reason, Stack)
     end.
 
-run_test_async(Test, _PackageName, CheckResults, Continuation) ->
-    Result = run_test(Test, CheckResults),
-    Continuation(Result).
-
-%% Parse Gleam error maps into GleamPanic records
-parse_gleam_error(Reason, _Stack) when is_map(Reason) ->
+parse_error(Reason, Stack) when is_map(Reason) ->
     case maps:get(gleam_error, Reason, undefined) of
-        assert ->
-            build_assert_panic(Reason);
-        panic ->
-            build_simple_panic(Reason, panic);
-        todo ->
-            build_simple_panic(Reason, todo);
-        let_assert ->
-            build_let_assert_panic(Reason);
+        Tag when Tag =:= assert; Tag =:= panic; Tag =:= todo; Tag =:= let_assert ->
+            unitest@internal@outcome:from_gleam_error(normalize_gleam_error(Reason));
         _ ->
-            build_generic_panic(Reason, [])
+            unitest@internal@outcome:crashed(inspect_term(Reason), build_stack(Stack))
     end;
-parse_gleam_error(undef, Stack) ->
-    build_undef_panic(Stack);
-parse_gleam_error(Reason, Stack) ->
-    build_generic_panic(Reason, Stack).
+parse_error(undef, [{M, F, A, _} | _]) ->
+    unitest@internal@outcome:undef(
+        atom_to_binary(M, utf8), atom_to_binary(F, utf8), frame_arity(A)
+    );
+parse_error(undef, _) ->
+    unitest@internal@outcome:generic_failure(<<"Undefined function">>);
+parse_error(Reason, Stack) ->
+    unitest@internal@outcome:crashed(inspect_term(Reason), build_stack(Stack)).
 
-base_failure(Map, DefaultMessage, Kind) ->
-    #test_failure{
-        message = maps:get(message, Map, DefaultMessage),
-        file = get_file(Map),
-        module = get_module(Map),
-        function = get_function(Map),
-        line = get_line(Map),
-        kind = Kind
-    }.
-
-generic_failure(Message) ->
-    #test_failure{
-        message = Message,
-        file = <<>>,
-        module = <<>>,
-        function = <<>>,
-        line = 0,
-        kind = generic
-    }.
-
-build_assert_panic(Map) ->
-    Kind = #assert{
-        start = get_start(Map),
-        'end' = get_end(Map),
-        kind = build_assert_kind(Map)
-    },
-    base_failure(Map, <<"Assertion failed">>, Kind).
-
-build_let_assert_panic(Map) ->
-    Value = maps:get(value, Map, undefined),
-    Kind = #let_assert{
-        start = get_start(Map),
-        'end' = get_end(Map),
-        value = gleam@string:inspect(Value)
-    },
-    base_failure(Map, <<"Let assert failed">>, Kind).
-
-build_simple_panic(Map, Kind) ->
-    base_failure(Map, <<"Panic">>, Kind).
-
-%% Build panic for undefined function errors
-build_undef_panic([{M, F, A, _Info} | _Rest]) ->
-    Arity =
-        case A of
-            Args when is_list(Args) ->
-                length(Args);
-            N when is_integer(N) ->
-                N
+normalize_gleam_error(Map) ->
+    maps:fold(
+        fun(K, V, Acc) ->
+            maps:put(atom_to_binary(K, utf8), normalize_gleam_field(K, V), Acc)
         end,
-    Message = iolist_to_binary(io_lib:format("Undefined function: ~s:~s/~B", [M, F, Arity])),
-    generic_failure(Message);
-build_undef_panic(_) ->
-    generic_failure(<<"Undefined function">>).
+        #{},
+        Map
+    ).
 
-%% Build panic for generic/unknown errors
-build_generic_panic(Reason, Stack) ->
-    StackInfo = format_stack_summary(Stack),
-    BaseMessage = iolist_to_binary(io_lib:format("~p", [Reason])),
-    Message =
-        case StackInfo of
-            <<>> ->
-                BaseMessage;
-            _ ->
-                <<BaseMessage/binary, "\n", StackInfo/binary>>
-        end,
-    generic_failure(Message).
+normalize_gleam_field(value, V) ->
+    gleam@string:inspect(V);
+normalize_gleam_field(K, V) when (K =:= left orelse K =:= right) andalso is_map(V) ->
+    normalize_gleam_error(V);
+normalize_gleam_field(arguments, V) when is_list(V) ->
+    [normalize_expr(E) || E <- V];
+normalize_gleam_field(_K, V) when is_atom(V) ->
+    atom_to_binary(V, utf8);
+normalize_gleam_field(_K, V) ->
+    V.
 
-%% Format a brief stack summary (first meaningful frame)
-format_stack_summary([{M, F, A, Info} | _]) ->
-    Arity =
-        case A of
-            Args when is_list(Args) ->
-                length(Args);
-            N when is_integer(N) ->
-                N
-        end,
-    case proplists:get_value(file, Info) of
-        undefined ->
-            iolist_to_binary(io_lib:format("  in ~s:~s/~B", [M, F, Arity]));
-        File ->
-            Line = proplists:get_value(line, Info, 0),
-            iolist_to_binary(io_lib:format("  in ~s:~s/~B (~s:~B)", [M, F, Arity, File, Line]))
-    end;
-format_stack_summary(_) ->
-    <<>>.
+normalize_expr(Expr) when is_map(Expr) ->
+    normalize_gleam_error(Expr);
+normalize_expr(_Expr) ->
+    #{<<"kind">> => <<"unevaluated">>}.
 
-%% Build AssertKind based on the 'kind' field in the error map
-build_assert_kind(Map) ->
-    case maps:get(kind, Map, undefined) of
-        binary_operator ->
-            #binary_operator{
-                operator = atom_to_binary(maps:get(operator, Map, '=='), utf8),
-                left = build_asserted_expr(maps:get(left, Map, #{})),
-                right = build_asserted_expr(maps:get(right, Map, #{}))
-            };
-        function_call ->
-            Args = maps:get(arguments, Map, []),
-            #function_call{arguments = [build_asserted_expr(A) || A <- Args]};
-        other_expression ->
-            #other_expression{expression = build_asserted_expr(maps:get(expression, Map, #{}))};
-        _ ->
-            %% Fallback: treat as other_expression with unevaluated
-            #other_expression{
-                expression =
-                    #asserted_expr{
-                        start = 0,
-                        'end' = 0,
-                        kind = unevaluated
-                    }
-            }
+inspect_term(Term) ->
+    unicode:characters_to_binary(io_lib:format("~tp", [Term])).
+
+build_stack(Stack) when is_list(Stack) ->
+    [build_frame(Entry) || Entry <- Stack];
+build_stack(_) ->
+    [].
+
+build_frame({M, F, A, Info}) ->
+    unitest@internal@outcome:stack_frame(
+        atom_to_binary(M, utf8),
+        atom_to_binary(F, utf8),
+        frame_arity(A),
+        frame_file(proplists:get_value(file, Info)),
+        proplists:get_value(line, Info, 0)
+    ).
+
+frame_file(undefined) ->
+    <<>>;
+frame_file(RawFile) ->
+    case unicode:characters_to_binary(RawFile) of
+        Bin when is_binary(Bin) -> Bin;
+        _ -> <<>>
     end.
 
-build_asserted_expr(Map) when is_map(Map) ->
-    #asserted_expr{
-        start = get_start(Map),
-        'end' = get_end(Map),
-        kind = build_expr_kind(Map)
-    };
-build_asserted_expr(_) ->
-    #asserted_expr{
-        start = 0,
-        'end' = 0,
-        kind = unevaluated
-    }.
-
-%% Build ExprKind from a map
-build_expr_kind(Map) ->
-    case maps:get(kind, Map, undefined) of
-        literal ->
-            Value = maps:get(value, Map, undefined),
-            #literal{value = gleam@string:inspect(Value)};
-        expression ->
-            Value = maps:get(value, Map, undefined),
-            #expression{value = gleam@string:inspect(Value)};
-        _ ->
-            unevaluated
-    end.
-
-default_workers() ->
-    Schedulers = erlang:system_info(schedulers_online),
-    case Schedulers > 0 of
-        true -> Schedulers;
-        false -> 1
-    end.
-
-start_module_pool(ModuleGroups, _PackageName, CheckResults, Workers) ->
-    Parent = self(),
-    Limit = max(1, Workers),
-    Queue = queue:from_list(ModuleGroups),
-    spawn_link(fun() -> pool_manager(Queue, Limit, 0, #{}, Parent, CheckResults) end),
-    nil.
-
-pool_manager(Queue, Limit, InFlight, Workers, Parent, CheckResults) ->
-    case {queue:is_empty(Queue), InFlight} of
-        {true, 0} ->
-            ok;
-        _ ->
-            case InFlight < Limit andalso not queue:is_empty(Queue) of
-                true ->
-                    {{value, ModuleGroup}, Rest} = queue:out(Queue),
-                    Self = self(),
-                    Pid = spawn_module_worker(ModuleGroup, CheckResults, Self),
-                    NewWorkers = maps:put(Pid, ModuleGroup, Workers),
-                    pool_manager(Rest, Limit, InFlight + 1, NewWorkers, Parent, CheckResults);
-                false ->
-                    receive
-                        {pool_result, Pid, PoolResult} ->
-                            Parent ! {unitest_pool_result, PoolResult},
-                            NewWorkers = remove_pending_test(
-                                Pid, PoolResult#pool_result.item, Workers
-                            ),
-                            pool_manager(Queue, Limit, InFlight, NewWorkers, Parent, CheckResults);
-                        {module_done, Pid} ->
-                            NewWorkers = maps:remove(Pid, Workers),
-                            pool_manager(
-                                Queue, Limit, InFlight - 1, NewWorkers, Parent, CheckResults
-                            );
-                        {'DOWN', _Ref, process, Pid, Reason} ->
-                            case maps:find(Pid, Workers) of
-                                {ok, Pending} ->
-                                    lists:foreach(
-                                        fun(Test) ->
-                                            Parent !
-                                                {unitest_pool_result,
-                                                    build_crash_pool_result(Test, Reason)}
-                                        end,
-                                        Pending
-                                    ),
-                                    NewWorkers = maps:remove(Pid, Workers),
-                                    pool_manager(
-                                        Queue, Limit, InFlight - 1, NewWorkers, Parent, CheckResults
-                                    );
-                                error ->
-                                    pool_manager(
-                                        Queue, Limit, InFlight, Workers, Parent, CheckResults
-                                    )
-                            end
-                    end
-            end
-    end.
-
-remove_pending_test(Pid, Test, Workers) ->
-    case maps:find(Pid, Workers) of
-        {ok, Pending} -> maps:put(Pid, lists:delete(Test, Pending), Workers);
-        error -> Workers
-    end.
-
-spawn_module_worker(Tests, CheckResults, Manager) ->
-    MaxConcurrent = max(1, erlang:system_info(schedulers_online)),
-    {Pid, _Ref} = spawn_monitor(fun() ->
-        process_flag(trap_exit, true),
-        module_worker_loop(Tests, MaxConcurrent, 0, #{}, Manager, CheckResults)
-    end),
-    Pid.
-
-module_worker_loop(Remaining, _MaxConcurrent, 0, _PidMap, Manager, _CheckResults) when
-    Remaining =:= []
-->
-    Manager ! {module_done, self()},
-    ok;
-module_worker_loop(Remaining, MaxConcurrent, InFlight, PidMap, Manager, CheckResults) ->
-    case InFlight < MaxConcurrent andalso Remaining =/= [] of
-        true ->
-            [Test | Rest] = Remaining,
-            Self = self(),
-            ChildPid = spawn_link(fun() ->
-                Start = now_ms(),
-                Result = run_test(Test, CheckResults),
-                Duration = now_ms() - Start,
-                Self !
-                    {test_done, self(), #pool_result{
-                        item = Test, result = Result, duration_ms = Duration
-                    }}
-            end),
-            NewPidMap = maps:put(ChildPid, Test, PidMap),
-            module_worker_loop(Rest, MaxConcurrent, InFlight + 1, NewPidMap, Manager, CheckResults);
-        false ->
-            receive
-                {test_done, ChildPid, PoolResult} ->
-                    Manager ! {pool_result, self(), PoolResult},
-                    NewPidMap = maps:remove(ChildPid, PidMap),
-                    module_worker_loop(
-                        Remaining, MaxConcurrent, InFlight - 1, NewPidMap, Manager, CheckResults
-                    );
-                {'EXIT', ChildPid, Reason} ->
-                    case maps:find(ChildPid, PidMap) of
-                        {ok, Test} ->
-                            CrashResult = build_crash_pool_result(Test, Reason),
-                            Manager ! {pool_result, self(), CrashResult},
-                            NewPidMap = maps:remove(ChildPid, PidMap),
-                            module_worker_loop(
-                                Remaining,
-                                MaxConcurrent,
-                                InFlight - 1,
-                                NewPidMap,
-                                Manager,
-                                CheckResults
-                            );
-                        error ->
-                            module_worker_loop(
-                                Remaining, MaxConcurrent, InFlight, PidMap, Manager, CheckResults
-                            )
-                    end
-            end
-    end.
-
-build_crash_pool_result(Test, Reason) ->
-    Message = iolist_to_binary(io_lib:format("Process crashed: ~p", [Reason])),
-    #pool_result{
-        item = Test,
-        result = {failed, generic_failure(Message)},
-        duration_ms = 0
-    }.
-
-receive_pool_result(Callback) ->
-    receive
-        {unitest_pool_result, PoolResult} -> Callback(PoolResult)
-    end.
-
-%% Get current time in milliseconds
-now_ms() ->
-    erlang:system_time(millisecond).
+frame_arity(Args) when is_list(Args) ->
+    length(Args);
+frame_arity(N) when is_integer(N) ->
+    N.
