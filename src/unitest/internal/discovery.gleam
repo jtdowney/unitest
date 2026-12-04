@@ -1,5 +1,4 @@
 import glance
-import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option.{type Option}
@@ -96,11 +95,10 @@ pub fn path_to_module(
   |> string.remove_suffix(gleam_extension)
 }
 
-@external(javascript, "../../unitest_ffi.mjs", "newlinePositions")
 pub fn newline_positions(source: String) -> List(Int) {
   let #(_, positions) =
     list.fold(string.split(source, "\n"), #(0, []), fn(acc, line) {
-      let newline = acc.0 + bit_array.byte_size(bit_array.from_string(line))
+      let newline = acc.0 + string.code_unit_size(line)
       #(newline + 1, [newline, ..acc.1])
     })
   positions |> list.drop(1) |> list.reverse
