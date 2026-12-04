@@ -25,15 +25,26 @@ import unitest/internal/pool
 import unitest/internal/test_failure.{type TestFailure}
 import unitest/internal/utils
 
+@internal
+pub type Workers {
+  FixedWorkers(Int)
+  AutoWorkers
+}
+
 /// Configuration for the test run.
 pub opaque type Options {
   Options(
     seed: Option(Int),
     ignored_tags: List(String),
     check_results: Bool,
-    workers: Int,
+    workers: Workers,
     timeout: duration.Duration,
   )
+}
+
+/// Use one parallel worker per available CPU core.
+pub fn auto_workers(options: Options) -> Options {
+  Options(..options, workers: AutoWorkers)
 }
 
 /// Treat `Error(reason)` returns as failures.
@@ -53,7 +64,7 @@ pub fn defaults() -> Options {
     seed: option.None,
     ignored_tags: [],
     check_results: False,
-    workers: 1,
+    workers: FixedWorkers(1),
     timeout: duration.seconds(60),
   )
 }
@@ -139,7 +150,7 @@ pub fn timeout(options: Options, timeout: duration.Duration) -> Options {
 
 /// Set the number of parallel workers. Values below 1 are clamped to 1.
 pub fn workers(options: Options, count: Int) -> Options {
-  Options(..options, workers: int.max(1, count))
+  Options(..options, workers: FixedWorkers(int.max(1, count)))
 }
 
 @internal
@@ -167,7 +178,7 @@ pub type CliOptions {
     seed: Option(Int),
     filter: Filter,
     no_color: Bool,
-    workers: Option(Int),
+    workers: Option(Workers),
     timeout: Option(Int),
     trace: Bool,
     slowest: Option(Int),
@@ -218,8 +229,9 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     |> clip.flag(flag.new("no-color") |> flag.help("Disable colored output"))
     |> clip.opt(
       opt.new("workers")
-      |> opt.help("Run tests in parallel with this many workers")
-      |> opt.int
+      |> opt.help(
+        "Run tests in parallel with this many workers (integer or 'auto')",
+      )
       |> opt.optional,
     )
     |> clip.opt(
@@ -274,11 +286,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
   })
 
   use location <- result.try(resolve_location(test_result, file_result))
-  use workers <- result.try(validate_minimum(
-    workers_result,
-    1,
-    "Workers must be positive",
-  ))
+  use workers <- result.try(parse_workers(workers_result))
   use timeout <- result.try(validate_minimum(
     timeout_result,
     0,
@@ -298,6 +306,38 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     trace:,
     slowest:,
   ))
+}
+
+fn parse_workers(
+  workers_result: Result(String, Nil),
+) -> Result(Option(Workers), String) {
+  case workers_result {
+    Error(Nil) -> Ok(option.None)
+    Ok("auto") -> Ok(option.Some(AutoWorkers))
+    Ok(raw) ->
+      case int.parse(raw) {
+        Ok(n) if n < 1 -> Error("Workers must be positive")
+        Ok(n) -> Ok(option.Some(FixedWorkers(n)))
+        Error(Nil) ->
+          Error(
+            "Invalid --workers value: '"
+            <> raw
+            <> "'. Expected a positive integer or 'auto'",
+          )
+      }
+  }
+}
+
+@internal
+pub fn resolve_workers(
+  cli_workers: Option(Workers),
+  option_workers: Workers,
+  detected_workers: Int,
+) -> Int {
+  case option.unwrap(cli_workers, option_workers) {
+    FixedWorkers(n) -> int.max(1, n)
+    AutoWorkers -> int.max(1, detected_workers)
+  }
 }
 
 fn validate_minimum(
@@ -786,7 +826,8 @@ fn run_discovered(
     halt(1)
   })
 
-  let workers = option.unwrap(cli_opts.workers, options.workers)
+  let workers =
+    resolve_workers(cli_opts.workers, options.workers, default_workers())
   let timeout_ms =
     option.unwrap(cli_opts.timeout, duration.to_milliseconds(options.timeout))
 
@@ -875,6 +916,11 @@ fn describe_tag(tag: Option(String)) -> String {
     option.Some(tag) -> "tag " <> tag
   }
 }
+
+@external(erlang, "unitest_ffi", "default_workers")
+@external(javascript, "node:os", "availableParallelism")
+@internal
+pub fn default_workers() -> Int
 
 @external(erlang, "unitest_ffi", "execute_pool")
 @external(javascript, "./unitest_ffi.mjs", "executePool")
