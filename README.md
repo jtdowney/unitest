@@ -66,6 +66,7 @@ gleam test -- --test my_mod_test.add_test     # Single test by name
 gleam test -- --tag slow                      # Tests with tag
 gleam test -- test/foo_test.gleam --tag slow  # Combine file + tag
 gleam test -- --workers 4                     # Parallel with 4 workers
+gleam test -- --workers auto                  # Parallel with one worker per CPU core
 gleam test -- --timeout 30000                 # Per-test timeout in milliseconds (0 disables)
 gleam test -- --no-color                      # Disable colored output
 ```
@@ -77,7 +78,7 @@ The `test/` prefix can be omitted from file paths: `my_mod_test.gleam` will matc
 
 ## Parallel Execution
 
-Tests run sequentially (`1` worker) by default. Set a different worker count in code with `unitest.workers(count)`:
+Tests run sequentially (`1` worker) by default. Set a different worker count in code with `unitest.workers(count)`, or use one worker per available CPU core with `unitest.auto_workers`:
 
 ```gleam
 import unitest
@@ -89,7 +90,19 @@ pub fn main() {
 }
 ```
 
-The `--workers` CLI flag overrides this setting.
+Or auto-detect the CPU core count:
+
+```gleam
+import unitest
+
+pub fn main() {
+  unitest.defaults()
+  |> unitest.auto_workers
+  |> unitest.run
+}
+```
+
+The `--workers <n>` and `--workers auto` CLI flags override this setting.
 
 ## Tagging Tests
 
