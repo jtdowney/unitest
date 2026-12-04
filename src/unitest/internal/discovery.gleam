@@ -1,4 +1,5 @@
 import glance
+import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option
@@ -96,7 +97,7 @@ fn path_to_module_in(directory: String, path: String) -> String {
 pub fn newline_positions(source: String) -> List(Int) {
   let #(_, positions) =
     list.fold(string.split(source, "\n"), #(0, []), fn(acc, line) {
-      let newline = acc.0 + string.byte_size(line)
+      let newline = acc.0 + bit_array.byte_size(bit_array.from_string(line))
       #(newline + 1, [newline, ..acc.1])
     })
   positions |> list.drop(1) |> list.reverse
