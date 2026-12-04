@@ -29,19 +29,6 @@ function nowMs() {
   return Math.round(performance.now());
 }
 
-export function newlinePositions(source) {
-  const positions = [];
-  for (
-    let i = source.indexOf("\n");
-    i !== -1;
-    i = source.indexOf("\n", i + 1)
-  ) {
-    positions.push(i);
-  }
-
-  return toList(positions);
-}
-
 export function halt(code) {
   process.stdout.write("", () =>
     process.stderr.write("", () => process.exit(code)),
