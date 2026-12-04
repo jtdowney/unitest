@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both targets
 - `--trace` flag to stream each test's result and duration as it finishes
 - `--slowest <n>` flag to list the `n` slowest tests in the summary
-- `unitest.workers(count)` builder and `--workers <n>` flag to configure
-  parallel execution (defaults to `1` worker)
+- `unitest.workers(count)`, `unitest.auto_workers`, and `--workers <n|auto>`
+  to configure parallel execution (defaults to `1` worker)
 - Process crashes report the reason and a stack trace filtered to user code;
   calls to undefined functions report as `module:function/arity`
 - File filters accept absolute paths and Windows-style separators
@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Breaking: `Options` is now opaque. Replace
   `Options(..unitest.default_options(), ...)` record updates with
   `unitest.defaults()` piped through builder functions: `seed`,
-  `ignored_tags`, `check_results`, `workers`, and `timeout`
+  `ignored_tags`, `check_results`, `workers`, `auto_workers`, and `timeout`
 - Breaking: a filter that matches no tests now exits 1 with
   `No tests matched ...` instead of running an empty suite
 - Breaking: combining `--test` with a file filter, or passing unrecognized CLI

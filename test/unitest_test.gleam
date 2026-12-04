@@ -177,7 +177,10 @@ pub fn resolve_cli_action_marks_validation_errors_fatal_test() {
 pub fn resolve_cli_action_runs_valid_args_test() {
   assert unitest.resolve_cli_action(["--workers", "4"])
     == unitest.RunWithCliOptions(
-      unitest.CliOptions(..default_opts(), workers: option.Some(4)),
+      unitest.CliOptions(
+        ..default_opts(),
+        workers: option.Some(unitest.FixedWorkers(4)),
+      ),
     )
 }
 
@@ -402,7 +405,53 @@ pub fn parse_test_filter_test() {
 pub fn parse_workers_test() {
   let result = unitest.parse_cli_args(["--workers", "4"])
   assert result
-    == Ok(unitest.CliOptions(..default_opts(), workers: option.Some(4)))
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        workers: option.Some(unitest.FixedWorkers(4)),
+      ),
+    )
+}
+
+pub fn parse_workers_auto_test() {
+  let result = unitest.parse_cli_args(["--workers", "auto"])
+  assert result
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        workers: option.Some(unitest.AutoWorkers),
+      ),
+    )
+}
+
+pub fn parse_rejects_invalid_workers_test() {
+  assert unitest.parse_cli_args(["--workers", "abc"])
+    == Error(
+      "Invalid --workers value: 'abc'. Expected a positive integer or 'auto'",
+    )
+}
+
+pub fn resolve_workers_precedence_and_clamping_test() {
+  assert unitest.resolve_workers(
+      option.Some(unitest.FixedWorkers(2)),
+      unitest.AutoWorkers,
+      8,
+    )
+    == 2
+  assert unitest.resolve_workers(
+      option.Some(unitest.AutoWorkers),
+      unitest.FixedWorkers(2),
+      8,
+    )
+    == 8
+  assert unitest.resolve_workers(option.None, unitest.FixedWorkers(3), 8) == 3
+  assert unitest.resolve_workers(option.None, unitest.AutoWorkers, 8) == 8
+  assert unitest.resolve_workers(option.None, unitest.FixedWorkers(0), 8) == 1
+  assert unitest.resolve_workers(option.None, unitest.AutoWorkers, 0) == 1
+}
+
+pub fn default_workers_is_positive_test() {
+  assert unitest.default_workers() >= 1
 }
 
 pub fn seed_combined_with_filter_test() {

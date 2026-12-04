@@ -1,9 +1,13 @@
 -module(unitest_ffi).
 
 -export([
+    default_workers/0,
     execute_pool/6,
     skip/0
 ]).
+
+default_workers() ->
+    erlang:system_info(schedulers_online).
 
 skip() ->
     throw({gleam_unitest, skip}).
