@@ -1,3 +1,4 @@
+import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/string
@@ -34,7 +35,7 @@ pub fn byte_offset_to_line_always_positive_property_test() {
   let source =
     list.repeat("line", line_count)
     |> string.join("\n")
-  let max_offset = string.byte_size(source) - 1
+  let max_offset = bit_array.byte_size(bit_array.from_string(source)) - 1
   let offset = int.clamp(offset_within, 0, int.max(0, max_offset))
   assert line_at(source, offset) >= 1
 }
