@@ -162,7 +162,7 @@ pub type CliAction {
 @internal
 pub type LocationFilter {
   AllLocations
-  OnlyTest(module: String, name: String)
+  OnlyTests(List(#(String, String)))
   OnlyFile(path: String)
   OnlyFileAtLine(path: String, line: Int)
 }
@@ -190,7 +190,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
   let command =
     clip.command({
       use seed_result <- clip.parameter
-      use test_result <- clip.parameter
+      use tests <- clip.parameter
       use tag_result <- clip.parameter
       use no_color <- clip.parameter
       use workers_result <- clip.parameter
@@ -201,7 +201,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       #(
         file_result,
         seed_result,
-        test_result,
+        tests,
         tag_result,
         no_color,
         workers_result,
@@ -216,10 +216,11 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       |> opt.int
       |> opt.optional,
     )
-    |> clip.opt(
+    |> clip.opt_many(
       opt.new("test")
-      |> opt.help("Run a single test (format: wibble/wobble_test.name_test)")
-      |> opt.optional,
+      |> opt.help(
+        "Run specific test(s) (format: wibble/wobble_test.name_test; repeatable)",
+      ),
     )
     |> clip.opt(
       opt.new("tag")
@@ -262,7 +263,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       #(
         file_result,
         seed_result,
-        test_result,
+        tests,
         tag_result,
         no_color,
         workers_result,
@@ -285,7 +286,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     Error("Unexpected arguments: " <> string.join(rest, " "))
   })
 
-  use location <- result.try(resolve_location(test_result, file_result))
+  use location <- result.try(resolve_location(tests, file_result))
   use workers <- result.try(parse_workers(workers_result))
   use timeout <- result.try(validate_minimum(
     timeout_result,
@@ -352,21 +353,24 @@ fn validate_minimum(
 }
 
 fn resolve_location(
-  test_result: Result(String, Nil),
+  tests: List(String),
   file_result: Result(String, Nil),
 ) -> Result(LocationFilter, String) {
-  case test_result, file_result {
-    Ok(_), Ok(_) -> Error("Cannot combine --test with a file filter")
-    Ok(test_str), Error(Nil) -> parse_test_filter(test_str)
-    Error(Nil), Ok(file_str) -> parse_file_filter(file_str)
-    Error(Nil), Error(Nil) -> Ok(AllLocations)
+  case tests, file_result {
+    [_, ..], Ok(_) -> Error("Cannot combine --test with a file filter")
+    [_, ..], Error(Nil) ->
+      tests
+      |> list.try_map(parse_test_filter)
+      |> result.map(list.unique)
+      |> result.map(OnlyTests)
+    [], Ok(file_str) -> parse_file_filter(file_str)
+    [], Error(Nil) -> Ok(AllLocations)
   }
 }
 
-fn parse_test_filter(test_str: String) -> Result(LocationFilter, String) {
+fn parse_test_filter(test_str: String) -> Result(#(String, String), String) {
   case string.split_once(test_str, ".") {
-    Ok(#(module, name)) if module != "" && name != "" ->
-      Ok(OnlyTest(module:, name:))
+    Ok(#(module, name)) if module != "" && name != "" -> Ok(#(module, name))
     _ ->
       Error(
         "Invalid --test format: '"
@@ -580,16 +584,39 @@ pub fn plan(
   tests: List(discovery.Test),
   cli_opts: CliOptions,
   ignored_tags: List(String),
-) -> List(pool.Job) {
-  tests
-  |> list.filter(should_include(_, cli_opts.filter))
-  |> list.map(to_plan_item(_, cli_opts.filter, ignored_tags))
+) -> Result(List(pool.Job), String) {
+  let jobs =
+    tests
+    |> list.filter(should_include(_, cli_opts.filter))
+    |> list.map(to_plan_item(_, cli_opts.filter, ignored_tags))
+
+  let unmatched = case cli_opts.filter.location {
+    OnlyTests(targets) -> {
+      let matched =
+        list.map(jobs, fn(job) {
+          case job {
+            pool.Run(t) | pool.Skip(t) -> #(t.module, t.name)
+          }
+        })
+      list.filter(targets, fn(target) { !list.contains(matched, target) })
+    }
+    AllLocations | OnlyFile(_) | OnlyFileAtLine(_, _) -> []
+  }
+
+  case unmatched, jobs {
+    [_, ..], _ ->
+      Error(no_match_message(
+        Filter(..cli_opts.filter, location: OnlyTests(unmatched)),
+      ))
+    [], [] -> Error(no_match_message(cli_opts.filter))
+    [], [_, ..] -> Ok(jobs)
+  }
 }
 
 fn should_include(t: discovery.Test, filter: Filter) -> Bool {
   let location_match = case filter.location {
     AllLocations -> True
-    OnlyTest(module, name) -> t.module == module && t.name == name
+    OnlyTests(targets) -> list.contains(targets, #(t.module, t.name))
     OnlyFile(path) -> path_matches(t.file_path, path)
     OnlyFileAtLine(path, line) ->
       path_matches(t.file_path, path) && line_in_span(line, t.line_span)
@@ -626,7 +653,7 @@ fn to_plan_item(
 
   let should_skip = case filter.tag, filter.location {
     option.Some(_), _
-    | option.None, OnlyTest(_, _)
+    | option.None, OnlyTests(_)
     | option.None, OnlyFileAtLine(_, _)
     -> False
     option.None, AllLocations | option.None, OnlyFile(_) -> has_ignored_tag
@@ -819,52 +846,56 @@ fn run_discovered(
   let seed = random.new_seed(chosen_seed)
   let #(shuffled, _) = random.step(random.shuffle(sorted), seed)
 
-  let plan = plan(shuffled, cli_opts, options.ignored_tags)
-
-  use <- bool.lazy_guard(when: list.is_empty(plan), return: fn() {
-    io.println_error(no_match_message(cli_opts.filter))
-    halt(1)
-  })
-
-  let workers =
-    resolve_workers(cli_opts.workers, options.workers, default_workers())
-  let timeout_ms =
-    option.unwrap(cli_opts.timeout, duration.to_milliseconds(options.timeout))
-
-  let on_result = case cli_opts.trace {
-    True -> fn(result: outcome.TestResult) {
-      io.println(format_trace_line(result, use_color))
+  case plan(shuffled, cli_opts, options.ignored_tags) {
+    Error(message) -> {
+      io.println_error(message)
+      halt(1)
     }
-    False -> fn(result: outcome.TestResult) {
-      io.print(outcome_char(result.outcome, use_color))
-    }
-  }
+    Ok(plan) -> {
+      let workers =
+        resolve_workers(cli_opts.workers, options.workers, default_workers())
+      let timeout_ms =
+        option.unwrap(
+          cli_opts.timeout,
+          duration.to_milliseconds(options.timeout),
+        )
 
-  let on_done = fn(results: List(outcome.TestResult), runtime_ms: Int) {
-    let report =
-      summarize_results(
-        results,
-        seed: chosen_seed,
-        runtime_ms:,
-        slowest: cli_opts.slowest,
+      let on_result = case cli_opts.trace {
+        True -> fn(result: outcome.TestResult) {
+          io.println(format_trace_line(result, use_color))
+        }
+        False -> fn(result: outcome.TestResult) {
+          io.print(outcome_char(result.outcome, use_color))
+        }
+      }
+
+      let on_done = fn(results: List(outcome.TestResult), runtime_ms: Int) {
+        let report =
+          summarize_results(
+            results,
+            seed: chosen_seed,
+            runtime_ms:,
+            slowest: cli_opts.slowest,
+          )
+        let summary = render_summary(report, use_color)
+        let output = case cli_opts.trace {
+          True -> string.drop_start(summary, 1)
+          False -> summary
+        }
+        io.println(output)
+        halt(exit_code(report))
+      }
+
+      execute_plan(
+        plan,
+        workers,
+        options.check_results,
+        timeout_ms,
+        on_result,
+        on_done,
       )
-    let summary = render_summary(report, use_color)
-    let output = case cli_opts.trace {
-      True -> string.drop_start(summary, 1)
-      False -> summary
     }
-    io.println(output)
-    halt(exit_code(report))
   }
-
-  execute_plan(
-    plan,
-    workers,
-    options.check_results,
-    timeout_ms,
-    on_result,
-    on_done,
-  )
 }
 
 @internal
@@ -892,7 +923,20 @@ pub fn resolve_package_name(toml_path: String) -> Result(String, String) {
 
 @internal
 pub fn no_match_message(filter: Filter) -> String {
-  "No tests matched " <> describe_filter(filter)
+  case filter.location {
+    OnlyTests([_, _, ..] as targets) -> {
+      let names =
+        targets
+        |> list.map(fn(target) { target.0 <> "." <> target.1 })
+        |> string.join(", ")
+      case filter.tag {
+        option.None -> "No tests matched: " <> names
+        option.Some(tag) ->
+          "No tests matched: " <> names <> " (with tag " <> tag <> ")"
+      }
+    }
+    _ -> "No tests matched " <> describe_filter(filter)
+  }
 }
 
 fn describe_filter(filter: Filter) -> String {
@@ -902,8 +946,8 @@ fn describe_filter(filter: Filter) -> String {
 
 fn describe_location(location: LocationFilter) -> String {
   case location {
-    AllLocations -> ""
-    OnlyTest(module:, name:) -> "test " <> module <> "." <> name
+    AllLocations | OnlyTests([]) | OnlyTests([_, _, ..]) -> ""
+    OnlyTests([#(module, name)]) -> "test " <> module <> "." <> name
     OnlyFile(path:) -> "file " <> path
     OnlyFileAtLine(path:, line:) ->
       "file " <> path <> ":" <> int.to_string(line)
