@@ -190,26 +190,28 @@ pub type CliOptions {
 pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
   let command =
     clip.command({
-      use seed_result <- clip.parameter
+      use seed <- clip.parameter
       use tests <- clip.parameter
-      use tag_result <- clip.parameter
+      use tag <- clip.parameter
       use no_color <- clip.parameter
-      use workers_result <- clip.parameter
-      use timeout_result <- clip.parameter
+      use workers <- clip.parameter
+      use timeout <- clip.parameter
       use trace <- clip.parameter
-      use slowest_result <- clip.parameter
-      use file_result <- clip.parameter
-      #(
-        file_result,
-        seed_result,
-        tests,
-        tag_result,
-        no_color,
-        workers_result,
-        timeout_result,
-        trace,
-        slowest_result,
-      )
+      use slowest <- clip.parameter
+      use file <- clip.parameter
+
+      resolve_location(tests, file)
+      |> result.map(fn(location) {
+        CliOptions(
+          seed: option.from_result(seed),
+          filter: Filter(location:, tag: option.from_result(tag)),
+          no_color:,
+          workers: option.from_result(workers),
+          timeout: option.from_result(timeout),
+          trace:,
+          slowest: option.from_result(slowest),
+        )
+      })
     })
     |> clip.opt(
       opt.new("seed")
@@ -221,7 +223,8 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       opt.new("test")
       |> opt.help(
         "Run specific test(s) (format: wibble/wobble_test.name_test; repeatable)",
-      ),
+      )
+      |> opt.try_map(parse_test_filter),
     )
     |> clip.opt(
       opt.new("tag")
@@ -234,12 +237,14 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       |> opt.help(
         "Run tests in parallel with this many workers (integer or 'auto')",
       )
+      |> opt.try_map(parse_workers)
       |> opt.optional,
     )
     |> clip.opt(
       opt.new("timeout")
       |> opt.help("Per-test timeout in milliseconds (0 disables)")
       |> opt.int
+      |> opt.try_map(require_minimum(_, 0, "Timeout must be zero or positive"))
       |> opt.optional,
     )
     |> clip.flag(
@@ -249,6 +254,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       opt.new("slowest")
       |> opt.help("Print the N slowest tests in the summary")
       |> opt.int
+      |> opt.try_map(require_minimum(_, 1, "Slowest count must be positive"))
       |> opt.optional,
     )
     |> clip.arg(
@@ -256,25 +262,11 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       |> arg.help(
         "Run tests in a specific file (optionally with line number, e.g., file.gleam:10)",
       )
+      |> arg.try_map(parse_file_filter)
       |> arg.optional,
     )
 
-  use
-    #(
-      #(
-        file_result,
-        seed_result,
-        tests,
-        tag_result,
-        no_color,
-        workers_result,
-        timeout_result,
-        trace,
-        slowest_result,
-      ),
-      rest,
-    )
-  <- result.try(
+  use #(cli_opts_result, rest) <- result.try(
     command
     |> clip.help(help.simple(
       "unitest",
@@ -287,39 +279,16 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     Error("Unexpected arguments: " <> string.join(rest, " "))
   })
 
-  use location <- result.try(resolve_location(tests, file_result))
-  use workers <- result.try(parse_workers(workers_result))
-  use timeout <- result.try(validate_minimum(
-    timeout_result,
-    0,
-    "Timeout must be zero or positive",
-  ))
-  use slowest <- result.try(validate_minimum(
-    slowest_result,
-    1,
-    "Slowest count must be positive",
-  ))
-  Ok(CliOptions(
-    seed: option.from_result(seed_result),
-    filter: Filter(location:, tag: option.from_result(tag_result)),
-    no_color:,
-    workers:,
-    timeout:,
-    trace:,
-    slowest:,
-  ))
+  cli_opts_result
 }
 
-fn parse_workers(
-  workers_result: Result(String, Nil),
-) -> Result(Option(Workers), String) {
-  case workers_result {
-    Error(Nil) -> Ok(option.None)
-    Ok("auto") -> Ok(option.Some(AutoWorkers))
-    Ok(raw) ->
+fn parse_workers(raw: String) -> Result(Workers, String) {
+  case raw {
+    "auto" -> Ok(AutoWorkers)
+    _ ->
       case int.parse(raw) {
         Ok(n) if n < 1 -> Error("Workers must be positive")
-        Ok(n) -> Ok(option.Some(FixedWorkers(n)))
+        Ok(n) -> Ok(FixedWorkers(n))
         Error(Nil) ->
           Error(
             "Invalid --workers value: '"
@@ -342,31 +311,25 @@ pub fn resolve_workers(
   }
 }
 
-fn validate_minimum(
-  value: Result(Int, Nil),
+fn require_minimum(
+  value: Int,
   minimum: Int,
   message: String,
-) -> Result(Option(Int), String) {
-  case value {
-    Ok(n) if n < minimum -> Error(message)
-    _ -> Ok(option.from_result(value))
+) -> Result(Int, String) {
+  case value < minimum {
+    True -> Error(message)
+    False -> Ok(value)
   }
 }
 
 fn resolve_location(
-  tests: List(String),
-  file_result: Result(String, Nil),
+  tests: List(#(String, String)),
+  file: Result(LocationFilter, Nil),
 ) -> Result(LocationFilter, String) {
-  case tests, file_result {
+  case list.unique(tests), file {
     [_, ..], Ok(_) -> Error("Cannot combine --test with a file filter")
-    [_, ..], Error(Nil) -> {
-      use parsed <- result.try(list.try_map(tests, parse_test_filter))
-      case list.unique(parsed) {
-        [first, ..rest] -> Ok(OnlyTests(first:, rest:))
-        [] -> Ok(AllLocations)
-      }
-    }
-    [], Ok(file_str) -> parse_file_filter(file_str)
+    [first, ..rest], Error(Nil) -> Ok(OnlyTests(first:, rest:))
+    [], Ok(location) -> Ok(location)
     [], Error(Nil) -> Ok(AllLocations)
   }
 }
@@ -413,7 +376,7 @@ pub fn resolve_cli_action(args: List(String)) -> CliAction {
   case parse_cli_args(args) {
     Ok(cli_opts) -> RunWithCliOptions(cli_opts)
     Error(message) ->
-      case list.contains(args, "--help") || list.contains(args, "-h") {
+      case parse_cli_args(["--help"]) == Error(message) {
         True -> ShowHelp(message)
         False -> ShowCliError(message)
       }
