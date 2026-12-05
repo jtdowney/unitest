@@ -396,10 +396,61 @@ pub fn parse_test_filter_test() {
   let result = unitest.parse_cli_args(["--test", "foo/bar_test.some_test"])
   let filter =
     unitest.Filter(
-      location: unitest.OnlyTest(module: "foo/bar_test", name: "some_test"),
+      location: unitest.OnlyTests([#("foo/bar_test", "some_test")]),
       tag: option.None,
     )
   assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
+}
+
+pub fn parse_multiple_test_filters_test() {
+  let result =
+    unitest.parse_cli_args([
+      "--test",
+      "wibble_test.a_test",
+      "--seed",
+      "42",
+      "--test",
+      "wobble/wubble_test.b_test",
+      "--test",
+      "wibble_test.a_test",
+      "--tag",
+      "slow",
+      "--trace",
+    ])
+  let filter =
+    unitest.Filter(
+      location: unitest.OnlyTests([
+        #("wibble_test", "a_test"),
+        #("wobble/wubble_test", "b_test"),
+      ]),
+      tag: option.Some("slow"),
+    )
+  assert result
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        seed: option.Some(42),
+        filter:,
+        trace: True,
+      ),
+    )
+}
+
+pub fn parse_rejects_invalid_repeated_test_filters_test() {
+  assert unitest.parse_cli_args(["--test", "wibble.a_test", "--test"])
+    == Error("missing required arg: --test")
+  assert unitest.parse_cli_args(["--test", "wibble.a_test", "--test", "bad"])
+    == Error(
+      "Invalid --test format: 'bad'. Expected: module/path.function_name",
+    )
+  assert unitest.parse_cli_args([
+      "--test",
+      "wibble.a_test",
+      "--test",
+      "wobble.b_test",
+      "wubble.gleam",
+    ])
+    == Error("Cannot combine --test with a file filter")
 }
 
 pub fn parse_workers_test() {
@@ -467,7 +518,7 @@ pub fn test_takes_precedence_over_tag_test() {
     unitest.parse_cli_args(["--test", "foo.bar_test", "--tag", "slow"])
   let filter =
     unitest.Filter(
-      location: unitest.OnlyTest(module: "foo", name: "bar_test"),
+      location: unitest.OnlyTests([#("foo", "bar_test")]),
       tag: option.Some("slow"),
     )
   assert result == Ok(unitest.CliOptions(..default_opts(), filter:))
@@ -712,7 +763,7 @@ pub fn file_and_tag_combined_by_name_test() {
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn file_and_tag_combined_includes_matching_test() {
@@ -742,7 +793,7 @@ pub fn file_and_tag_combined_includes_matching_test() {
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn file_and_tag_excludes_wrong_file_test() {
@@ -763,7 +814,7 @@ pub fn file_and_tag_excludes_wrong_file_test() {
       [],
     )
 
-  assert list.is_empty(result)
+  assert result == Error("No tests matched file test/foo.gleam and tag slow")
 }
 
 pub fn file_and_tag_excludes_wrong_tag_test() {
@@ -784,7 +835,7 @@ pub fn file_and_tag_excludes_wrong_tag_test() {
       [],
     )
 
-  assert list.is_empty(result)
+  assert result == Error("No tests matched file test/foo.gleam and tag slow")
 }
 
 pub fn file_at_line_filter_matches_span_test() {
@@ -817,7 +868,7 @@ pub fn file_at_line_filter_matches_span_test() {
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn file_at_line_no_match_returns_empty_test() {
@@ -841,7 +892,7 @@ pub fn file_at_line_no_match_returns_empty_test() {
       [],
     )
 
-  assert list.is_empty(result)
+  assert result == Error("No tests matched file test/foo.gleam:50")
 }
 
 pub fn ignored_tags_cause_skip_test() {
@@ -853,7 +904,7 @@ pub fn ignored_tags_cause_skip_test() {
       "slow",
     ])
 
-  assert result == [pool.Run(t1), pool.Skip(t2)]
+  assert result == Ok([pool.Run(t1), pool.Skip(t2)])
 }
 
 pub fn only_file_resolves_explicit_paths_test() {
@@ -885,13 +936,16 @@ pub fn only_file_resolves_explicit_paths_test() {
     )
   }
 
-  assert plan_for(cwd <> "/test/wibble.gleam") == [pool.Run(t1)]
-  assert plan_for(cwd <> "//test/./wibble.gleam") == [pool.Run(t1)]
-  assert plan_for("./test/wibble.gleam") == [pool.Run(t1)]
-  assert plan_for("../" <> project <> "/test/wibble.gleam") == [pool.Run(t1)]
-  assert plan_for("./wibble.gleam") == []
-  assert plan_for(cwd <> "/wibble.gleam") == []
-  assert plan_for("wibble.gleam") == [pool.Run(t1), pool.Run(t2)]
+  assert plan_for(cwd <> "/test/wibble.gleam") == Ok([pool.Run(t1)])
+  assert plan_for(cwd <> "//test/./wibble.gleam") == Ok([pool.Run(t1)])
+  assert plan_for("./test/wibble.gleam") == Ok([pool.Run(t1)])
+  assert plan_for("../" <> project <> "/test/wibble.gleam")
+    == Ok([pool.Run(t1)])
+  assert plan_for("./wibble.gleam")
+    == Error("No tests matched file ./wibble.gleam")
+  assert plan_for(cwd <> "/wibble.gleam")
+    == Error("No tests matched file " <> cwd <> "/wibble.gleam")
+  assert plan_for("wibble.gleam") == Ok([pool.Run(t1), pool.Run(t2)])
 }
 
 pub fn parse_file_path_with_colon_test() {
@@ -943,7 +997,8 @@ pub fn only_file_absolute_path_outside_project_filter_test() {
       [],
     )
 
-  assert result == []
+  assert result
+    == Error("No tests matched file /does/not/exist/test/wibble.gleam")
 }
 
 pub fn only_file_filter_test() {
@@ -973,7 +1028,7 @@ pub fn only_file_filter_test() {
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn only_file_relative_path_filter_test() {
@@ -994,7 +1049,7 @@ pub fn only_file_relative_path_filter_test() {
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn only_tag_filter_test() {
@@ -1008,7 +1063,7 @@ pub fn only_tag_filter_test() {
       [],
     )
 
-  assert result == [pool.Run(t2)]
+  assert result == Ok([pool.Run(t2)])
 }
 
 pub fn only_test_filter_test() {
@@ -1018,11 +1073,73 @@ pub fn only_test_filter_test() {
   let result =
     unitest.plan(
       [t1, t2],
-      make_cli_opts(unitest.OnlyTest("foo", "a_test"), option.None),
+      make_cli_opts(unitest.OnlyTests([#("foo", "a_test")]), option.None),
       [],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
+}
+
+pub fn only_tests_filter_matches_multiple_test() {
+  let t1 = make_test("wibble", "a_test", ["slow"])
+  let t2 = make_test("wibble", "b_test", [])
+  let t3 = make_test("wobble", "c_test", [])
+
+  let result =
+    unitest.plan(
+      [t3, t1, t2],
+      make_cli_opts(
+        unitest.OnlyTests([#("wibble", "a_test"), #("wobble", "c_test")]),
+        option.None,
+      ),
+      ["slow"],
+    )
+
+  assert result == Ok([pool.Run(t3), pool.Run(t1)])
+}
+
+pub fn plan_reports_unmatched_tests_test() {
+  let t1 = make_test("wibble", "a_test", [])
+  let t2 = make_test("wobble", "b_test", [])
+  let two_targets =
+    make_cli_opts(
+      unitest.OnlyTests([#("wibble", "a_test"), #("wobble", "b_test")]),
+      option.None,
+    )
+  let two_missing =
+    make_cli_opts(
+      unitest.OnlyTests([
+        #("wibble", "a_test"),
+        #("wibble_test", "no_such_test"),
+        #("wobble_test", "typo_test"),
+      ]),
+      option.None,
+    )
+  let with_tag =
+    make_cli_opts(
+      unitest.OnlyTests([
+        #("wibble_test", "a_test"),
+        #("wobble_test", "b_test"),
+      ]),
+      option.Some("slow"),
+    )
+
+  assert unitest.plan([t1, t2], two_targets, [])
+    == Ok([pool.Run(t1), pool.Run(t2)])
+  assert unitest.plan([t1], two_targets, [])
+    == Error("No tests matched test wobble.b_test")
+  assert unitest.plan([t1], two_missing, [])
+    == Error(
+      "No tests matched: wibble_test.no_such_test, wobble_test.typo_test",
+    )
+  assert unitest.plan([], two_missing, [])
+    == Error(
+      "No tests matched: wibble.a_test, wibble_test.no_such_test, wobble_test.typo_test",
+    )
+  assert unitest.plan([t1], with_tag, [])
+    == Error(
+      "No tests matched: wibble_test.a_test, wobble_test.b_test (with tag slow)",
+    )
 }
 
 pub fn no_match_message_describes_tag_filter_test() {
@@ -1044,7 +1161,7 @@ pub fn no_match_message_describes_file_filter_test() {
 pub fn no_match_message_describes_test_filter_test() {
   let filter =
     unitest.Filter(
-      location: unitest.OnlyTest(module: "foo/bar_test", name: "a_test"),
+      location: unitest.OnlyTests([#("foo/bar_test", "a_test")]),
       tag: option.None,
     )
   assert unitest.no_match_message(filter)
@@ -1075,7 +1192,7 @@ pub fn plan_all_with_no_filter_test() {
   let result =
     unitest.plan([t1, t2], make_cli_opts(unitest.AllLocations, option.None), [])
 
-  assert result == [pool.Run(t1), pool.Run(t2)]
+  assert result == Ok([pool.Run(t1), pool.Run(t2)])
 }
 
 pub fn render_summary_multiple_failures_with_skipped_test() {
@@ -1168,7 +1285,7 @@ pub fn tag_filter_overrides_ignored_tags_test() {
       ],
     )
 
-  assert result == [pool.Run(t1)]
+  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn resolve_color_treats_empty_no_color_env_as_enabled_test() {

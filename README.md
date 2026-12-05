@@ -62,7 +62,7 @@ gleam test -- --trace                         # Print each test as it finishes
 gleam test -- --slowest 5                     # Print the 5 slowest tests in the summary
 gleam test -- test/my_mod_test.gleam          # All tests in file
 gleam test -- test/my_mod_test.gleam:42       # Test at line 42
-gleam test -- --test my_mod_test.add_test     # Single test by name
+gleam test -- --test my_mod_test.add_test     # Specific test by name (repeatable)
 gleam test -- --tag slow                      # Tests with tag
 gleam test -- test/foo_test.gleam --tag slow  # Combine file + tag
 gleam test -- --workers 4                     # Parallel with 4 workers
