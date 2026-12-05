@@ -2,6 +2,7 @@ import glance
 import gleam/int
 import gleam/list
 import gleam/option
+import gleam/order
 import gleam/result
 import gleam/string
 import simplifile
@@ -34,6 +35,11 @@ pub type Test {
     file_path: String,
     line_span: LineSpan,
   )
+}
+
+pub fn compare(a: Test, b: Test) -> order.Order {
+  string.compare(a.module, b.module)
+  |> order.break_tie(string.compare(a.name, b.name))
 }
 
 pub type ParsedTest {

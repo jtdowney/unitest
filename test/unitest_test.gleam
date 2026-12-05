@@ -24,6 +24,7 @@ fn default_opts() -> unitest.CliOptions {
     timeout: option.None,
     trace: False,
     slowest: option.None,
+    json_report: option.None,
   )
 }
 
@@ -1295,4 +1296,62 @@ pub fn resolve_color_treats_empty_no_color_env_as_enabled_test() {
   assert unitest.resolve_color(False, Ok("1")) == False
   assert unitest.resolve_color(True, Error(Nil)) == False
   assert unitest.resolve_color(True, Ok("")) == False
+}
+
+pub fn parse_json_report_file_test() {
+  assert unitest.parse_cli_args(["--json-report", "report.json"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        json_report: option.Some("report.json"),
+      ),
+    )
+}
+
+pub fn parse_json_report_rejects_empty_path_test() {
+  assert unitest.parse_cli_args(["--json-report", ""])
+    == Error("JSON report path cannot be empty")
+}
+
+pub fn parse_json_report_file_allows_trace_and_slowest_test() {
+  assert unitest.parse_cli_args([
+      "--json-report",
+      "report.json",
+      "--trace",
+      "--slowest",
+      "5",
+    ])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        trace: True,
+        slowest: option.Some(5),
+        json_report: option.Some("report.json"),
+      ),
+    )
+}
+
+pub fn write_json_report_writes_file_with_trailing_newline_test() {
+  let assert Ok(Nil) = {
+    use dir <- temporary.create(temporary.directory())
+    let path = dir <> "/report.json"
+    let assert Ok(Nil) = unitest.write_json_report(path, "{\"seed\":1}")
+    let assert Ok(contents) = simplifile.read(path)
+    assert contents == "{\"seed\":1}\n"
+    Nil
+  }
+}
+
+pub fn write_json_report_fails_when_parent_dir_missing_test() {
+  let assert Ok(Nil) = {
+    use dir <- temporary.create(temporary.directory())
+    let path = dir <> "/missing/report.json"
+    let assert Error(message) = unitest.write_json_report(path, "{}")
+    assert string.starts_with(
+      message,
+      "Error: Could not write JSON report to " <> path <> ": ",
+    )
+    assert simplifile.is_directory(dir <> "/missing") == Ok(False)
+    Nil
+  }
 }
