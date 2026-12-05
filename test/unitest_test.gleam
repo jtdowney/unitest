@@ -174,6 +174,20 @@ pub fn resolve_cli_action_marks_validation_errors_fatal_test() {
     == unitest.ShowCliError(message: "Workers must be positive")
 }
 
+pub fn resolve_cli_action_does_not_treat_help_option_values_as_help_test() {
+  let assert Error(help_text) = unitest.parse_cli_args(["--help"])
+  assert unitest.resolve_cli_action(["--workers", "-h"])
+    == unitest.ShowCliError(
+      message: "Invalid --workers value: '-h'. Expected a positive integer or 'auto'",
+    )
+  assert unitest.resolve_cli_action(["--tag", "-h", "--unknown"])
+    == unitest.ShowCliError(message: "Unexpected arguments: --unknown")
+  assert unitest.resolve_cli_action(["--", "-h", "extra.gleam"])
+    == unitest.ShowCliError(message: "Unexpected arguments: extra.gleam")
+  assert unitest.resolve_cli_action(["--workers", "0", "--help"])
+    == unitest.ShowHelp(message: help_text)
+}
+
 pub fn resolve_cli_action_runs_valid_args_test() {
   assert unitest.resolve_cli_action(["--workers", "4"])
     == unitest.RunWithCliOptions(
