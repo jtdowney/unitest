@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls to undefined functions report as `module:function/arity`
 - File filters accept absolute paths and Windows-style separators
   (`C:\proj\test\my_mod_test.gleam:42`)
+- `--test` can be repeated to run multiple named tests in one invocation
 
 ### Changed
 
