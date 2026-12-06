@@ -1,5 +1,22 @@
-//// Unitest is a drop-in replacement for gleeunit that adds random test
-//// ordering (with reproducible seeds), tagging, and CLI filtering.
+//// Unitest is a drop-in replacement for gleeunit. It runs tests in random
+//// order with reproducible seeds and adds parallel workers, per-test timeouts,
+//// tagging, runtime guards, CLI filtering, and JSON or JUnit XML reports.
+////
+//// Replace `gleeunit.main()` in your test entrypoint with `unitest.main()` to
+//// use the defaults, or configure options with `defaults()` and `run`:
+////
+//// ```gleam
+//// import gleam/time/duration
+//// import unitest
+////
+//// pub fn main() -> Nil {
+////   unitest.defaults()
+////   |> unitest.auto_workers
+////   |> unitest.timeout(duration.seconds(30))
+////   |> unitest.ignored_tags(["slow"])
+////   |> unitest.run
+//// }
+//// ```
 
 import argv
 import clip
@@ -33,7 +50,8 @@ pub type Workers {
   AutoWorkers
 }
 
-/// Configuration for the test run.
+/// Configuration for a test run. Start with `defaults()`, chain any option
+/// builders you need, and pass the result to `run`.
 pub opaque type Options {
   Options(
     seed: Option(Int),

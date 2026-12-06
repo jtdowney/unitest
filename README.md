@@ -73,10 +73,10 @@ gleam test -- --junit-report junit.xml        # Write JUnit XML report alongside
 gleam test -- --no-color                      # Disable colored output
 ```
 
-The `test/` prefix can be omitted from file paths: `my_mod_test.gleam` will match `test/my_mod_test.gleam`. Absolute paths and Windows-style separators (`C:\proj\test\my_mod_test.gleam:42`) also work.
+You can drop the `test/` prefix from file paths (`my_mod_test.gleam` matches `test/my_mod_test.gleam`). Absolute paths and Windows-style separators (`C:\proj\test\my_mod_test.gleam:42`) also work.
 
 > [!NOTE]
-> On JavaScript, unitest runs tests in `node:worker_threads` workers so synchronous hangs time out as they do on Erlang. Workers are reused across tests, so leaked timers or unhandled rejections after a test returns can crash a later test in the same worker.
+> On JavaScript, unitest runs tests in `node:worker_threads` workers so synchronous hangs time out just like on Erlang. Because unitest reuses workers across tests, leaked timers or unhandled rejections left behind after a test returns can crash a later test in the same worker.
 
 ## Parallel Execution
 
@@ -145,11 +145,11 @@ pub fn validation_test() -> Result(Nil, String) {
 }
 ```
 
-This is useful for tests that naturally work with `Result` types, avoiding the need for `let assert Ok(_) = ...` patterns.
+Use this when your tests return `Result` values and you don't want `let assert Ok(_) = ...` everywhere.
 
 ## Runtime Guards
 
-Skip tests at runtime based on conditions that can't be checked at compile time:
+Skip tests at runtime based on environment or platform checks:
 
 ```gleam
 import unitest
