@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: junit_report groups by module and sorts
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_groups_by_module_and_sorts_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="3" failures="0" errors="0" skipped="1" time="1.5"><testsuite name="wibble_test" tests="2" failures="0" errors="0" skipped="1" time="1.234"><testcase classname="wibble_test" name="a_test" time="1.234" file="test/wibble_test.gleam" line="1" /><testcase classname="wibble_test" name="b_test" time="0.0" file="test/wibble_test.gleam" line="1"><skipped /></testcase></testsuite><testsuite name="wobble_test" tests="1" failures="0" errors="0" skipped="0" time="0.005"><testcase classname="wobble_test" name="a_test" time="0.005" file="test/wobble_test.gleam" line="1" /></testsuite></testsuites>

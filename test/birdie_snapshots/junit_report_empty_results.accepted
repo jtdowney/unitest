@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: junit_report empty results
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_empty_results_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="0" failures="0" errors="0" skipped="0" time="0.0" />

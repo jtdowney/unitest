@@ -157,6 +157,19 @@ pub fn details_text(kind: FailureKind) -> String {
   |> utils.join_present("\n")
 }
 
+pub fn kind_name(kind: FailureKind) -> String {
+  case kind {
+    Assert(..) -> "assert"
+    LetAssert(..) -> "let_assert"
+    Panic -> "panic"
+    Todo -> "todo"
+    Timeout(..) -> "timeout"
+    Crashed(..) -> "crashed"
+    Undef(..) -> "undef"
+    Generic -> "generic"
+  }
+}
+
 pub fn message_text(failure: TestFailure) -> String {
   case failure.kind {
     Timeout(timeout_ms:) ->
