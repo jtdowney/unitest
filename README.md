@@ -68,6 +68,7 @@ gleam test -- test/foo_test.gleam --tag slow  # Combine file + tag
 gleam test -- --workers 4                     # Parallel with 4 workers
 gleam test -- --workers auto                  # Parallel with one worker per CPU core
 gleam test -- --timeout 30000                 # Per-test timeout in milliseconds (0 disables)
+gleam test -- --json-report report.json       # Write JSON report alongside output
 gleam test -- --no-color                      # Disable colored output
 ```
 
