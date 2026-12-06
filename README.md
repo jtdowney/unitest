@@ -59,14 +59,14 @@ Run with `gleam test`.
 ```bash
 gleam test                                    # Random order
 gleam test -- --seed 123                      # Reproducible order
-gleam test -- --trace                         # Print each test as it finishes
+gleam test -- --trace                         # Print each test as it finishes (or -v)
 gleam test -- --slowest 5                     # Print the 5 slowest tests in the summary
 gleam test -- test/my_mod_test.gleam          # All tests in file
 gleam test -- test/my_mod_test.gleam:42       # Test at line 42
-gleam test -- --test my_mod_test.add_test     # Specific test by name (repeatable)
+gleam test -- --test my_mod_test.add_test     # Specific test by name (repeatable; or -t)
 gleam test -- --tag slow                      # Tests with tag
 gleam test -- test/foo_test.gleam --tag slow  # Combine file + tag
-gleam test -- --workers 4                     # Parallel with 4 workers
+gleam test -- --workers 4                     # Parallel with 4 workers (or -j)
 gleam test -- --workers auto                  # Parallel with one worker per CPU core
 gleam test -- --timeout 30000                 # Per-test timeout in milliseconds (0 disables)
 gleam test -- --json-report report.json       # Write JSON report alongside output

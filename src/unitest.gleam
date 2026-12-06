@@ -229,6 +229,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     )
     |> clip.opt_many(
       opt.new("test")
+      |> opt.short("t")
       |> opt.help(
         "Run specific test(s) (format: wibble/wobble_test.name_test; repeatable)",
       )
@@ -242,6 +243,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     |> clip.flag(flag.new("no-color") |> flag.help("Disable colored output"))
     |> clip.opt(
       opt.new("workers")
+      |> opt.short("j")
       |> opt.help(
         "Run tests in parallel with this many workers (integer or 'auto')",
       )
@@ -257,7 +259,9 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       |> opt.optional,
     )
     |> clip.flag(
-      flag.new("trace") |> flag.help("Print each test as it finishes"),
+      flag.new("trace")
+      |> flag.short("v")
+      |> flag.help("Print each test as it finishes"),
     )
     |> clip.opt(
       opt.new("slowest")
