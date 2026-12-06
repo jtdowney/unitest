@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: json_report empty results
+file: ./test/unitest/internal/json_report_test.gleam
+test_name: encode_empty_results_test
+---
+{"seed":42,"runtime_ms":0,"tests":[]}

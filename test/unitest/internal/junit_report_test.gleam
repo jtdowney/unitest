@@ -1,0 +1,297 @@
+import birdie
+import gleam/option
+import gleam/time/duration
+import unitest/internal/discovery
+import unitest/internal/junit_report
+import unitest/internal/outcome
+import unitest/internal/test_failure
+
+fn make_test(module: String, name: String) -> discovery.Test {
+  discovery.Test(
+    module:,
+    name:,
+    tags: [],
+    file_path: "test/" <> module <> ".gleam",
+    line_span: discovery.LineSpan(1, 10),
+  )
+}
+
+fn make_failure(
+  message: String,
+  file: String,
+  line: Int,
+  kind: test_failure.FailureKind,
+) -> outcome.Outcome {
+  outcome.Failed(test_failure.TestFailure(message:, file:, line:, kind:))
+}
+
+pub fn encode_empty_results_test() {
+  junit_report.encode([], runtime: duration.milliseconds(0))
+  |> birdie.snap("junit_report empty results")
+}
+
+pub fn encode_groups_by_module_and_sorts_test() {
+  let results = [
+    outcome.TestResult(
+      item: make_test("wobble_test", "a_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(5),
+    ),
+    outcome.TestResult(
+      item: make_test("wibble_test", "b_test"),
+      outcome: outcome.Skipped,
+      duration: duration.milliseconds(0),
+    ),
+    outcome.TestResult(
+      item: make_test("wibble_test", "a_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(1234),
+    ),
+  ]
+
+  junit_report.encode(results, runtime: duration.milliseconds(1500))
+  |> birdie.snap("junit_report groups by module and sorts")
+}
+
+pub fn encode_all_failure_kinds_test() {
+  let results = [
+    outcome.TestResult(
+      item: make_test("a_test", "assert_binary_test"),
+      outcome: make_failure(
+        "Assertion failed",
+        "test/a_test.gleam",
+        10,
+        test_failure.Assert(
+          start: 0,
+          end: 0,
+          kind: test_failure.BinaryOperator(
+            operator: "==",
+            left: test_failure.Expression("2"),
+            right: test_failure.Literal("3"),
+          ),
+        ),
+      ),
+      duration: duration.milliseconds(1),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "assert_call_test"),
+      outcome: make_failure(
+        "Assertion failed",
+        "test/a_test.gleam",
+        15,
+        test_failure.Assert(
+          start: 0,
+          end: 0,
+          kind: test_failure.FunctionCall([
+            test_failure.Expression("foo"),
+            test_failure.Literal("bar"),
+          ]),
+        ),
+      ),
+      duration: duration.milliseconds(1),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "assert_other_test"),
+      outcome: make_failure(
+        "Assertion failed",
+        "test/a_test.gleam",
+        18,
+        test_failure.Assert(
+          start: 0,
+          end: 0,
+          kind: test_failure.OtherExpression,
+        ),
+      ),
+      duration: duration.milliseconds(1),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "crashed_test"),
+      outcome: make_failure(
+        "",
+        "test/a_test.gleam",
+        60,
+        test_failure.Crashed(reason: "killed", stack: [
+          test_failure.StackFrame(
+            module: "a_test",
+            function: "crashed_test",
+            arity: option.Some(0),
+            file: "test/a_test.gleam",
+            line: 61,
+          ),
+        ]),
+      ),
+      duration: duration.milliseconds(5),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "generic_multiline_test"),
+      outcome: make_failure(
+        "first line\nsecond line",
+        "test/a_test.gleam",
+        80,
+        test_failure.Generic,
+      ),
+      duration: duration.milliseconds(7),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "let_assert_test"),
+      outcome: make_failure(
+        "Let assert failed",
+        "test/a_test.gleam",
+        20,
+        test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
+      ),
+      duration: duration.milliseconds(2),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "panic_no_location_test"),
+      outcome: make_failure("boom", "", 0, test_failure.Panic),
+      duration: duration.milliseconds(3),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "timeout_test"),
+      outcome: make_failure(
+        "",
+        "test/a_test.gleam",
+        50,
+        test_failure.Timeout(timeout_ms: 500),
+      ),
+      duration: duration.milliseconds(500),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "todo_test"),
+      outcome: make_failure(
+        "implement me",
+        "test/a_test.gleam",
+        40,
+        test_failure.Todo,
+      ),
+      duration: duration.milliseconds(4),
+    ),
+    outcome.TestResult(
+      item: make_test("a_test", "undef_test"),
+      outcome: make_failure(
+        "",
+        "test/a_test.gleam",
+        70,
+        test_failure.Undef(module: "foo", function: "bar", arity: 1),
+      ),
+      duration: duration.milliseconds(6),
+    ),
+  ]
+
+  junit_report.encode(results, runtime: duration.milliseconds(530))
+  |> birdie.snap("junit_report all failure kinds")
+}
+
+pub fn encode_escapes_xml_test() {
+  let results = [
+    outcome.TestResult(
+      item: make_test("mod&<1>", "fn\"'<2>\t\n\r"),
+      outcome: make_failure(
+        "bad & \"quoted\" <tag> 'x'\t\r\nmore <xml>",
+        "test/mod.gleam",
+        12,
+        test_failure.Generic,
+      ),
+      duration: duration.milliseconds(42),
+    ),
+  ]
+
+  junit_report.encode(results, runtime: duration.milliseconds(42))
+  |> birdie.snap("junit_report escapes xml")
+}
+
+pub fn encode_formats_durations_and_clamps_negative_test() {
+  let results = [
+    outcome.TestResult(
+      item: make_test("d_test", "neg_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(-10),
+    ),
+    outcome.TestResult(
+      item: make_test("d_test", "one_ms_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(5),
+    ),
+    outcome.TestResult(
+      item: make_test("d_test", "one_sec_140ms_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(1140),
+    ),
+    outcome.TestResult(
+      item: make_test("d_test", "two_digit_ms_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(42),
+    ),
+    outcome.TestResult(
+      item: make_test("d_test", "three_digit_ms_test"),
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(500),
+    ),
+  ]
+
+  junit_report.encode(results, runtime: duration.milliseconds(-5))
+  |> birdie.snap("junit_report formats durations and clamps negative")
+}
+
+pub fn encode_testcase_location_test() {
+  let other_file_result =
+    outcome.TestResult(
+      item: make_test("loc_test", "helper_failure_test"),
+      outcome: make_failure(
+        "boom",
+        "src/helper.gleam",
+        42,
+        test_failure.Generic,
+      ),
+      duration: duration.milliseconds(1),
+    )
+
+  let fallback_result =
+    outcome.TestResult(
+      item: make_test("loc_test", "fallback_test"),
+      outcome: make_failure("boom", "", 0, test_failure.Panic),
+      duration: duration.milliseconds(1),
+    )
+
+  let empty_location_item =
+    discovery.Test(
+      module: "loc_test",
+      name: "empty_location_test",
+      tags: [],
+      file_path: "",
+      line_span: discovery.LineSpan(0, 0),
+    )
+  let empty_location_result =
+    outcome.TestResult(
+      item: empty_location_item,
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(1),
+    )
+
+  let escaped_file_item =
+    discovery.Test(
+      module: "loc_test",
+      name: "escaped_file_test",
+      tags: [],
+      file_path: "test/a&b\"<c>.gleam",
+      line_span: discovery.LineSpan(7, 12),
+    )
+  let escaped_file_result =
+    outcome.TestResult(
+      item: escaped_file_item,
+      outcome: outcome.Passed,
+      duration: duration.milliseconds(1),
+    )
+
+  junit_report.encode(
+    [
+      other_file_result,
+      fallback_result,
+      empty_location_result,
+      escaped_file_result,
+    ],
+    runtime: duration.milliseconds(4),
+  )
+  |> birdie.snap("junit_report testcase location attributes")
+}

@@ -41,7 +41,7 @@ fn encode_test_result(result: outcome.TestResult) -> Json {
       }
       [
         #("outcome", json.string("failed")),
-        #("kind", json.string(failure_kind_name(error.kind))),
+        #("kind", json.string(test_failure.kind_name(error.kind))),
         #("message", json.string(test_failure.message_text(error))),
         #("file", json.string(error.file)),
         #("line", json.int(error.line)),
@@ -51,17 +51,4 @@ fn encode_test_result(result: outcome.TestResult) -> Json {
   }
 
   json.object(list.append(base, extra))
-}
-
-fn failure_kind_name(kind: test_failure.FailureKind) -> String {
-  case kind {
-    test_failure.Assert(..) -> "assert"
-    test_failure.LetAssert(..) -> "let_assert"
-    test_failure.Panic -> "panic"
-    test_failure.Todo -> "todo"
-    test_failure.Timeout(..) -> "timeout"
-    test_failure.Crashed(..) -> "crashed"
-    test_failure.Undef(..) -> "undef"
-    test_failure.Generic -> "generic"
-  }
 }

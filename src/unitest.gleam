@@ -21,6 +21,7 @@ import prng/random
 import simplifile
 import unitest/internal/discovery
 import unitest/internal/json_report
+import unitest/internal/junit_report
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/pool
 import unitest/internal/test_failure.{type TestFailure}
@@ -184,6 +185,7 @@ pub type CliOptions {
     trace: Bool,
     slowest: Option(Int),
     json_report: Option(String),
+    junit_report: Option(String),
   )
 }
 
@@ -200,6 +202,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       use trace <- clip.parameter
       use slowest <- clip.parameter
       use json_report <- clip.parameter
+      use junit_report <- clip.parameter
       use file <- clip.parameter
 
       resolve_location(tests, file)
@@ -213,6 +216,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
           trace:,
           slowest: option.from_result(slowest),
           json_report: option.from_result(json_report),
+          junit_report: option.from_result(junit_report),
         )
       })
     })
@@ -263,7 +267,13 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
     |> clip.opt(
       opt.new("json-report")
       |> opt.help("Write JSON test report to a file")
-      |> opt.try_map(parse_json_report)
+      |> opt.try_map(parse_report_path(_, "JSON"))
+      |> opt.optional,
+    )
+    |> clip.opt(
+      opt.new("junit-report")
+      |> opt.help("Write JUnit XML test report to a file")
+      |> opt.try_map(parse_report_path(_, "JUnit"))
       |> opt.optional,
     )
     |> clip.arg(
@@ -291,9 +301,9 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
   cli_opts_result
 }
 
-fn parse_json_report(path: String) -> Result(String, String) {
+fn parse_report_path(path: String, label: String) -> Result(String, String) {
   case path {
-    "" -> Error("JSON report path cannot be empty")
+    "" -> Error(label <> " report path cannot be empty")
     _ -> Ok(path)
   }
 }
@@ -763,13 +773,11 @@ fn run_with_args(args: List(String), options: Options) -> Nil {
 
 fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
   let use_color = should_use_color(cli_opts.no_color)
-  case cli_opts.json_report {
-    option.Some(path) -> {
-      let _ = simplifile.delete_file(path)
-      Nil
-    }
-    option.None -> Nil
-  }
+
+  [cli_opts.json_report, cli_opts.junit_report]
+  |> option.values
+  |> list.each(simplifile.delete_file)
+
   case discovery.from_fs() {
     Error(error) -> {
       io.println_error(discovery.format_error(error))
@@ -889,9 +897,27 @@ fn run_discovered(
 
 @internal
 pub fn write_json_report(path: String, content: String) -> Result(Nil, String) {
+  write_report_file("JSON", path, content)
+}
+
+@internal
+pub fn write_junit_report(
+  path: String,
+  content: String,
+) -> Result(Nil, String) {
+  write_report_file("JUnit", path, content)
+}
+
+fn write_report_file(
+  label: String,
+  path: String,
+  content: String,
+) -> Result(Nil, String) {
   simplifile.write(to: path, contents: content <> "\n")
   |> result.map_error(fn(err) {
-    "Error: Could not write JSON report to "
+    "Error: Could not write "
+    <> label
+    <> " report to "
     <> path
     <> ": "
     <> simplifile.describe_error(err)
@@ -905,18 +931,34 @@ fn write_reports(
   runtime: Duration,
   base_exit: Int,
 ) -> Int {
-  case cli_opts.json_report {
-    option.None -> base_exit
-    option.Some(path) -> {
-      let encoded = json_report.encode(results, seed:, runtime:)
-      case write_json_report(path, encoded) {
-        Ok(Nil) -> base_exit
+  let json_ok =
+    write_optional_report(cli_opts.json_report, fn(path) {
+      write_json_report(path, json_report.encode(results, seed:, runtime:))
+    })
+  let junit_ok =
+    write_optional_report(cli_opts.junit_report, fn(path) {
+      write_junit_report(path, junit_report.encode(results, runtime:))
+    })
+  case json_ok && junit_ok {
+    True -> base_exit
+    False -> 1
+  }
+}
+
+fn write_optional_report(
+  maybe_path: Option(String),
+  write: fn(String) -> Result(Nil, String),
+) -> Bool {
+  case maybe_path {
+    option.None -> True
+    option.Some(path) ->
+      case write(path) {
+        Ok(Nil) -> True
         Error(message) -> {
           io.println_error(message)
-          1
+          False
         }
       }
-    }
   }
 }
 

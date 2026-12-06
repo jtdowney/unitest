@@ -26,6 +26,7 @@ fn default_opts() -> unitest.CliOptions {
     trace: False,
     slowest: option.None,
     json_report: option.None,
+    junit_report: option.None,
   )
 }
 
@@ -1354,6 +1355,63 @@ pub fn write_json_report_fails_when_parent_dir_missing_test() {
     assert string.starts_with(
       message,
       "Error: Could not write JSON report to " <> path <> ": ",
+    )
+    assert simplifile.is_directory(dir <> "/missing") == Ok(False)
+    Nil
+  }
+}
+
+pub fn parse_junit_report_file_test() {
+  assert unitest.parse_cli_args(["--junit-report", "junit.xml"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        junit_report: option.Some("junit.xml"),
+      ),
+    )
+}
+
+pub fn parse_junit_report_rejects_empty_path_test() {
+  assert unitest.parse_cli_args(["--junit-report", ""])
+    == Error("JUnit report path cannot be empty")
+}
+
+pub fn parse_json_and_junit_report_together_test() {
+  assert unitest.parse_cli_args([
+      "--json-report",
+      "report.json",
+      "--junit-report",
+      "junit.xml",
+    ])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        json_report: option.Some("report.json"),
+        junit_report: option.Some("junit.xml"),
+      ),
+    )
+}
+
+pub fn write_junit_report_writes_file_with_trailing_newline_test() {
+  let assert Ok(Nil) = {
+    use dir <- temporary.create(temporary.directory())
+    let path = dir <> "/junit.xml"
+    let assert Ok(Nil) = unitest.write_junit_report(path, "<testsuites/>")
+    let assert Ok(contents) = simplifile.read(path)
+    assert contents == "<testsuites/>\n"
+    Nil
+  }
+}
+
+pub fn write_junit_report_fails_when_parent_dir_missing_test() {
+  let assert Ok(Nil) = {
+    use dir <- temporary.create(temporary.directory())
+    let path = dir <> "/missing/junit.xml"
+    let assert Error(message) =
+      unitest.write_junit_report(path, "<testsuites/>")
+    assert string.starts_with(
+      message,
+      "Error: Could not write JUnit report to " <> path <> ": ",
     )
     assert simplifile.is_directory(dir <> "/missing") == Ok(False)
     Nil

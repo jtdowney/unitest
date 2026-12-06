@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: junit_report testcase location attributes
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_testcase_location_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="4" failures="2" errors="0" skipped="0" time="0.004"><testsuite name="loc_test" tests="4" failures="2" errors="0" skipped="0" time="0.004"><testcase classname="loc_test" name="empty_location_test" time="0.001" /><testcase classname="loc_test" name="escaped_file_test" time="0.001" file="test/a&amp;b&quot;&lt;c&gt;.gleam" line="7" /><testcase classname="loc_test" name="fallback_test" time="0.001" file="test/loc_test.gleam" line="1"><failure type="panic" message="boom" /></testcase><testcase classname="loc_test" name="helper_failure_test" time="0.001" file="src/helper.gleam" line="42"><failure type="generic" message="boom">src/helper.gleam:42</failure></testcase></testsuite></testsuites>

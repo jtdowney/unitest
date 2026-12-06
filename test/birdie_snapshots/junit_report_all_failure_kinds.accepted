@@ -1,0 +1,17 @@
+---
+version: 2.0.2
+title: junit_report all failure kinds
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_all_failure_kinds_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="10" failures="10" errors="0" skipped="0" time="0.53"><testsuite name="a_test" tests="10" failures="10" errors="0" skipped="0" time="0.53"><testcase classname="a_test" name="assert_binary_test" time="0.001" file="test/a_test.gleam" line="10"><failure type="assert" message="Assertion failed">test/a_test.gleam:10
+left:  2
+right: 3
+operator: ==</failure></testcase><testcase classname="a_test" name="assert_call_test" time="0.001" file="test/a_test.gleam" line="15"><failure type="assert" message="Assertion failed">test/a_test.gleam:15
+arg 0: foo
+arg 1: bar</failure></testcase><testcase classname="a_test" name="assert_other_test" time="0.001" file="test/a_test.gleam" line="18"><failure type="assert" message="Assertion failed">test/a_test.gleam:18</failure></testcase><testcase classname="a_test" name="crashed_test" time="0.005" file="test/a_test.gleam" line="60"><failure type="crashed" message="Process crashed: killed">test/a_test.gleam:60
+Process crashed: killed
+  in a_test:crashed_test/0 (test/a_test.gleam:61)</failure></testcase><testcase classname="a_test" name="generic_multiline_test" time="0.007" file="test/a_test.gleam" line="80"><failure type="generic" message="first line">test/a_test.gleam:80
+first line
+second line</failure></testcase><testcase classname="a_test" name="let_assert_test" time="0.002" file="test/a_test.gleam" line="20"><failure type="let_assert" message="Let assert failed">test/a_test.gleam:20
+value: Error(Nil)</failure></testcase><testcase classname="a_test" name="panic_no_location_test" time="0.003" file="test/a_test.gleam" line="1"><failure type="panic" message="boom" /></testcase><testcase classname="a_test" name="timeout_test" time="0.5" file="test/a_test.gleam" line="50"><failure type="timeout" message="Test timed out after 500ms">test/a_test.gleam:50</failure></testcase><testcase classname="a_test" name="todo_test" time="0.004" file="test/a_test.gleam" line="40"><failure type="todo" message="implement me">test/a_test.gleam:40</failure></testcase><testcase classname="a_test" name="undef_test" time="0.006" file="test/a_test.gleam" line="70"><failure type="undef" message="Undefined function: foo:bar/1">test/a_test.gleam:70</failure></testcase></testsuite></testsuites>

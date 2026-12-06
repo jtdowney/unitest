@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: junit_report formats durations and clamps negative
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_formats_durations_and_clamps_negative_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="5" failures="0" errors="0" skipped="0" time="0.0"><testsuite name="d_test" tests="5" failures="0" errors="0" skipped="0" time="1.687"><testcase classname="d_test" name="neg_test" time="0.0" file="test/d_test.gleam" line="1" /><testcase classname="d_test" name="one_ms_test" time="0.005" file="test/d_test.gleam" line="1" /><testcase classname="d_test" name="one_sec_140ms_test" time="1.14" file="test/d_test.gleam" line="1" /><testcase classname="d_test" name="three_digit_ms_test" time="0.5" file="test/d_test.gleam" line="1" /><testcase classname="d_test" name="two_digit_ms_test" time="0.042" file="test/d_test.gleam" line="1" /></testsuite></testsuites>
