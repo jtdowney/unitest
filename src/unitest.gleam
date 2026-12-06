@@ -615,7 +615,9 @@ fn should_include(t: discovery.Test, filter: Filter) -> Bool {
       list.contains([first, ..rest], #(t.module, t.name))
     OnlyFile(path) -> path_matches(t.file_path, path)
     OnlyFileAtLine(path, line) ->
-      path_matches(t.file_path, path) && line_in_span(line, t.line_span)
+      path_matches(t.file_path, path)
+      && line >= t.line_span.start_line
+      && line <= t.line_span.end_line
   }
 
   let tag_match = case filter.tag {
@@ -633,10 +635,6 @@ fn path_matches(test_path: String, filter_path: String) -> Bool {
     Ok(resolved_filter), Ok(resolved_test) -> resolved_filter == resolved_test
     _, _ -> False
   }
-}
-
-fn line_in_span(line: Int, span: discovery.LineSpan) -> Bool {
-  line >= span.start_line && line <= span.end_line
 }
 
 fn to_plan_item(
@@ -667,8 +665,30 @@ pub fn render_summary(report: Report, use_color: Bool) -> String {
     [] -> ""
     slowest -> render_slowest(slowest) <> "\n"
   }
-  let status_line = format_status(report.passed, report.failed, use_color)
-  let skipped_line = format_skipped(report.skipped, use_color)
+  let failures_text = case report.failed {
+    0 -> "no failures"
+    1 -> "1 failure"
+    _ -> int.to_string(report.failed) <> " failures"
+  }
+  let status_color = case report.failed {
+    0 -> utils.green
+    _ -> utils.red
+  }
+  let status_line =
+    utils.maybe_color(
+      int.to_string(report.passed) <> " passed, " <> failures_text,
+      use_color,
+      status_color,
+    )
+  let skipped_line = case report.skipped {
+    0 -> ""
+    skipped ->
+      utils.maybe_color(
+        ", " <> int.to_string(skipped) <> " skipped",
+        use_color,
+        utils.yellow,
+      )
+  }
   let seed_line = "Seed: " <> int.to_string(report.seed)
   let time_line = "Finished in " <> utils.format_duration(report.runtime)
 
@@ -711,27 +731,6 @@ fn render_slowest(slowest: List(outcome.TestResult)) -> String {
   string.join([header, ..rows], "\n")
 }
 
-fn format_status(passed: Int, failed: Int, use_color: Bool) -> String {
-  let failures = case failed {
-    0 -> "no failures"
-    1 -> "1 failure"
-    _ -> int.to_string(failed) <> " failures"
-  }
-  let text = int.to_string(passed) <> " passed, " <> failures
-
-  let colorize = case failed {
-    0 -> utils.green
-    _ -> utils.red
-  }
-  utils.maybe_color(text, use_color, colorize)
-}
-
-fn format_skipped(skipped: Int, use_color: Bool) -> String {
-  use <- bool.guard(when: skipped == 0, return: "")
-  let text = ", " <> int.to_string(skipped) <> " skipped"
-  utils.maybe_color(text, use_color, utils.yellow)
-}
-
 fn render_failures(failures: List(FailureRecord), use_color: Bool) -> String {
   failures
   |> list.index_map(fn(failure, index) {
@@ -771,7 +770,7 @@ fn run_with_args(args: List(String), options: Options) -> Nil {
 }
 
 fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
-  let use_color = should_use_color(cli_opts.no_color)
+  let use_color = resolve_color(cli_opts.no_color, envoy.get("NO_COLOR"))
 
   [cli_opts.json_report, cli_opts.junit_report]
   |> option.values
@@ -785,21 +784,16 @@ fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
     Ok(discovered) -> {
       case discovered.tag_warnings {
         [] -> Nil
-        warnings -> io.println_error(tag_warning_message(warnings))
+        warnings ->
+          io.println_error(
+            "Warning: non-literal tags are ignored by tag filtering:\n"
+            <> utils.indented_lines(warnings),
+          )
       }
 
       run_discovered(cli_opts, options, use_color, discovered.tests)
     }
   }
-}
-
-fn tag_warning_message(locations: List(String)) -> String {
-  "Warning: non-literal tags are ignored by tag filtering:\n"
-  <> utils.indented_lines(locations)
-}
-
-fn should_use_color(cli_no_color: Bool) -> Bool {
-  resolve_color(cli_no_color, envoy.get("NO_COLOR"))
 }
 
 @internal
@@ -993,13 +987,18 @@ pub fn no_match_message(filter: Filter) -> String {
     AllLocations
     | OnlyTests(rest: [], ..)
     | OnlyFile(_)
-    | OnlyFileAtLine(_, _) -> "No tests matched " <> describe_filter(filter)
+    | OnlyFileAtLine(_, _) -> {
+      let tag_part = case filter.tag {
+        option.None -> ""
+        option.Some(tag) -> "tag " <> tag
+      }
+      "No tests matched "
+      <> utils.join_present(
+        [describe_location(filter.location), tag_part],
+        " and ",
+      )
+    }
   }
-}
-
-fn describe_filter(filter: Filter) -> String {
-  [describe_location(filter.location), describe_tag(filter.tag)]
-  |> utils.join_present(" and ")
 }
 
 fn describe_location(location: LocationFilter) -> String {
@@ -1010,13 +1009,6 @@ fn describe_location(location: LocationFilter) -> String {
     OnlyFile(path:) -> "file " <> path
     OnlyFileAtLine(path:, line:) ->
       "file " <> path <> ":" <> int.to_string(line)
-  }
-}
-
-fn describe_tag(tag: Option(String)) -> String {
-  case tag {
-    option.None -> ""
-    option.Some(tag) -> "tag " <> tag
   }
 }
 
