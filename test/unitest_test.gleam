@@ -454,7 +454,7 @@ pub fn parse_multiple_test_filters_test() {
 
 pub fn parse_rejects_invalid_repeated_test_filters_test() {
   assert unitest.parse_cli_args(["--test", "wibble.a_test", "--test"])
-    == Error("missing required arg: --test")
+    == Error("missing required arg: --test, -t")
   assert unitest.parse_cli_args(["--test", "wibble.a_test", "--test", "bad"])
     == Error(
       "Invalid --test format: 'bad'. Expected: module/path.function_name",
@@ -476,6 +476,40 @@ pub fn parse_workers_test() {
       unitest.CliOptions(
         ..default_opts(),
         workers: option.Some(unitest.FixedWorkers(4)),
+      ),
+    )
+}
+
+pub fn parse_short_flags_test() {
+  let result =
+    unitest.parse_cli_args([
+      "-t",
+      "foo_test.a_test",
+      "-t",
+      "bar_test.b_test",
+      "-j",
+      "4",
+      "-v",
+    ])
+  assert result
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        filter: unitest.Filter(
+          location: unitest.OnlyTests(first: #("foo_test", "a_test"), rest: [
+            #("bar_test", "b_test"),
+          ]),
+          tag: option.None,
+        ),
+        workers: option.Some(unitest.FixedWorkers(4)),
+        trace: True,
+      ),
+    )
+  assert unitest.parse_cli_args(["-j", "auto"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        workers: option.Some(unitest.AutoWorkers),
       ),
     )
 }
