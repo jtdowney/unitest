@@ -7,7 +7,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration.{type Duration}
 import simplifile
-import unitest/internal/utils
+import unitest/internal/format
 
 pub type SourceLocation {
   SourceLocation(file: String, line: Int)
@@ -114,31 +114,31 @@ pub fn format_failure(
   use_color use_color: Bool,
 ) -> String {
   let header =
-    utils.maybe_color(
+    format.maybe_color(
       int.to_string(index)
         <> ") "
         <> module
         <> "."
         <> name
         <> " ("
-        <> utils.format_duration(duration)
+        <> format.duration(duration)
         <> ")",
       use_color,
-      utils.red,
+      format.red,
     )
   let location = case error.location {
     option.None -> ""
     option.Some(SourceLocation(file:, line:)) ->
-      utils.maybe_color(
+      format.maybe_color(
         "   " <> file <> ":" <> int.to_string(line),
         use_color,
-        utils.dim,
+        format.dim,
       )
   }
   let snippet = case source {
     option.None -> ""
     option.Some(code) ->
-      utils.maybe_color("\n     " <> code, use_color, utils.cyan)
+      format.maybe_color("\n     " <> code, use_color, format.cyan)
   }
   let values = case error.kind, source {
     Assert(kind: BinaryOperator(left:, right:, ..), ..), option.Some(_) ->
@@ -147,10 +147,10 @@ pub fn format_failure(
   }
   let message = case message_text(error) {
     "" -> ""
-    msg -> utils.maybe_color("   " <> msg, use_color, utils.red)
+    msg -> format.maybe_color("   " <> msg, use_color, format.red)
   }
 
-  utils.join_present([header, location, snippet, values, message], "\n")
+  format.join_present([header, location, snippet, values, message], "\n")
 }
 
 fn format_values(kind: FailureKind, use_color: Bool) -> String {
@@ -159,7 +159,7 @@ fn format_values(kind: FailureKind, use_color: Bool) -> String {
       format_assert_values(assert_kind, use_color)
     LetAssert(value: "", ..) -> ""
     LetAssert(value: v, ..) ->
-      utils.maybe_color("\n   value: " <> v, use_color, utils.yellow)
+      format.maybe_color("\n   value: " <> v, use_color, format.yellow)
     Panic(..)
     | Todo(..)
     | Generic(..)
@@ -173,7 +173,7 @@ pub fn details_text(kind: FailureKind) -> String {
   format_values(kind, False)
   |> string.split("\n")
   |> list.map(string.trim)
-  |> utils.join_present("\n")
+  |> format.join_present("\n")
 }
 
 pub fn kind_name(kind: FailureKind) -> String {
@@ -236,7 +236,7 @@ fn format_assert_values(kind: AssertKind, use_color: Bool) -> String {
       case format_expr_value(left), format_expr_value(right) {
         "", "" -> ""
         left_value, right_value ->
-          utils.maybe_color(
+          format.maybe_color(
             "\n   left:  "
               <> left_value
               <> "\n   right: "
@@ -244,7 +244,7 @@ fn format_assert_values(kind: AssertKind, use_color: Bool) -> String {
               <> "\n   operator: "
               <> operator,
             use_color,
-            utils.yellow,
+            format.yellow,
           )
       }
     FunctionCall(arguments:) -> {
@@ -255,9 +255,9 @@ fn format_assert_values(kind: AssertKind, use_color: Bool) -> String {
             v -> "   arg " <> int.to_string(index) <> ": " <> v
           }
         })
-      case utils.join_present(args, "\n") {
+      case format.join_present(args, "\n") {
         "" -> ""
-        text -> utils.maybe_color("\n" <> text, use_color, utils.yellow)
+        text -> format.maybe_color("\n" <> text, use_color, format.yellow)
       }
     }
     OtherExpression -> ""
@@ -279,7 +279,7 @@ fn format_labeled_operands(
   case format_expr_value(left), format_expr_value(right) {
     "", "" -> ""
     left_value, right_value ->
-      utils.maybe_color(
+      format.maybe_color(
         "\n   left:  "
           <> left_value
           <> expr_kind_label(left)
@@ -287,7 +287,7 @@ fn format_labeled_operands(
           <> right_value
           <> expr_kind_label(right),
         use_color,
-        utils.yellow,
+        format.yellow,
       )
   }
 }

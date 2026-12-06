@@ -6,7 +6,7 @@ import gleam/order
 import gleam/result
 import gleam/string
 import simplifile
-import unitest/internal/utils
+import unitest/internal/format
 
 const gleam_extension = ".gleam"
 
@@ -138,7 +138,7 @@ pub fn format_error(error: Error) -> String {
         [] -> ""
         _ ->
           "Could not read test files:\n"
-          <> utils.indented_lines(
+          <> format.indented_lines(
             list.map(read_errors, fn(pair) {
               pair.0 <> ": " <> simplifile.describe_error(pair.1)
             }),
@@ -148,7 +148,7 @@ pub fn format_error(error: Error) -> String {
         [] -> ""
         _ ->
           "Could not parse test files:\n"
-          <> utils.indented_lines(
+          <> format.indented_lines(
             list.map(parse_errors, fn(err) {
               case err.line {
                 option.Some(line) ->
@@ -162,7 +162,7 @@ pub fn format_error(error: Error) -> String {
         [] -> ""
         _ ->
           "Test functions must take 0 arguments:\n"
-          <> utils.indented_lines(
+          <> format.indented_lines(
             list.map(invalid_signatures, fn(sig) {
               sig.path
               <> ":"
@@ -175,7 +175,7 @@ pub fn format_error(error: Error) -> String {
           )
       }
       [read_section, parse_section, signature_section]
-      |> utils.join_present("\n\n")
+      |> format.join_present("\n\n")
     }
   }
 }

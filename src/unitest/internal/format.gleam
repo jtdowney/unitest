@@ -3,7 +3,7 @@ import gleam/list
 import gleam/string
 import gleam/time/duration.{type Duration}
 
-pub fn format_duration(value: Duration) -> String {
+pub fn duration(value: Duration) -> String {
   case duration.to_milliseconds(value) {
     n if n <= 0 -> "< 1ms"
     n if n < 1000 -> int.to_string(n) <> "ms"

@@ -1,7 +1,7 @@
 ---
 version: 2.0.0
 title: format_duration across edge cases
-file: ./test/unitest/internal/utils_test.gleam
+file: ./test/unitest/internal/format_test.gleam
 test_name: format_duration_edge_cases_test
 ---
 0 ms -> < 1ms
