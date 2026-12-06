@@ -1,5 +1,6 @@
 import gleam/int
 import gleam/list
+import gleam/time/duration.{type Duration}
 import unitest
 import unitest/internal/discovery
 import unitest/internal/outcome
@@ -37,9 +38,9 @@ fn run_plan_sync(
   plan: List(pool.Job),
   workers: Int,
   check_results: Bool,
-  timeout_ms: Int,
+  timeout: Duration,
   on_result: fn(outcome.TestResult) -> Nil,
-  callback: fn(List(outcome.TestResult), Int) -> a,
+  callback: fn(List(outcome.TestResult), Duration) -> a,
 ) -> a
 
 type Collector
@@ -83,9 +84,15 @@ pub fn real_sequential_run_continues_after_timeout_test() {
       run_item,
     )
 
-  use results, runtime_ms <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(100),
+    fn(_) { Nil },
+  )
 
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(results) == 5
   assert list.count(results, fn(r) { r.outcome == outcome.Passed }) == 4
   assert list.count(results, fn(r) { r.outcome != outcome.Passed }) == 1
@@ -108,9 +115,13 @@ pub fn interleaved_skips_preserve_plan_order_at_one_worker_test() {
   let plan = [pool.Run(a), pool.Skip(b), pool.Run(c)]
   let collector = new_collector()
 
-  use results, _runtime_ms <- run_plan_sync(plan, 1, False, 1000, fn(result) {
-    record_item(collector, result)
-  })
+  use results, _runtime <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(1000),
+    fn(result) { record_item(collector, result) },
+  )
 
   let emitted = collected_items(collector)
   assert list.map(emitted, fn(r) { #(r.item.name, r.outcome) })
@@ -132,7 +143,13 @@ pub fn check_results_and_guard_skip_test() {
     pool.Run(pass_test),
   ]
 
-  use checked_results, _ <- run_plan_sync(plan, 1, True, 1000, fn(_) { Nil })
+  use checked_results, _ <- run_plan_sync(
+    plan,
+    1,
+    True,
+    duration.milliseconds(1000),
+    fn(_) { Nil },
+  )
   let assert [r_err, r_guard, r_pass] = checked_results
   let assert outcome.Failed(failure) = r_err.outcome
   assert failure.kind == test_failure.Generic
@@ -146,7 +163,7 @@ pub fn check_results_and_guard_skip_test() {
     [pool.Run(err_test)],
     1,
     False,
-    1000,
+    duration.milliseconds(1000),
     fn(_) { Nil },
   )
   let assert [r_unchecked] = unchecked_results
@@ -159,9 +176,15 @@ pub fn many_skips_does_not_overflow_test() {
       [pool.Skip(test_item("skip_" <> int.to_string(i), 1)), ..acc]
     })
 
-  use results, _ <- run_plan_sync(plan, 1, False, 1000, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(1000),
+    fn(_) { Nil },
+  )
   assert list.length(results) == 5000
   assert list.all(results, fn(r) {
-    r.outcome == outcome.Skipped && r.duration_ms == 0
+    r.outcome == outcome.Skipped && r.duration == duration.milliseconds(0)
   })
 }

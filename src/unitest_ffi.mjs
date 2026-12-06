@@ -1,4 +1,5 @@
 import process from "node:process";
+import { clearImmediate, setImmediate } from "node:timers";
 import { Worker } from "node:worker_threads";
 
 import {
@@ -20,6 +21,8 @@ import {
   on_worker_exited as onWorkerExited,
   on_worker_ready as onWorkerReady,
   on_worker_timed_out as onWorkerTimedOut,
+  Timeout$isTimeout,
+  Timeout$Timeout$0,
 } from "./unitest/internal/pool.mjs";
 
 const SKIP_SYMBOL = Symbol.for("gleam_unitest_skip");
@@ -43,7 +46,7 @@ export function executePool(
   jobs,
   workers,
   checkResults,
-  timeoutMs,
+  timeout,
   onResult,
   onDone,
 ) {
@@ -60,14 +63,25 @@ export function executePool(
   let state = null;
   let halting = false;
 
+  function clearTimers(entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+
+    if (entry.timeoutImmediate !== null) {
+      clearImmediate(entry.timeoutImmediate);
+      entry.timeoutImmediate = null;
+    }
+  }
+
   function retireWorker(workerId) {
     const entry = workersById.get(workerId);
     if (!entry) {
       return null;
     }
     workersById.delete(workerId);
-    clearTimeout(entry.timer);
-    entry.timer = null;
+    clearTimers(entry);
     return entry;
   }
 
@@ -102,7 +116,15 @@ export function executePool(
       halt(1);
       return;
     }
-    const entry = { worker, timer: null, callId: null, timeoutMs: 0 };
+
+    const entry = {
+      worker,
+      timer: null,
+      timeoutImmediate: null,
+      callId: null,
+      startedAt: null,
+      timeoutMs: null,
+    };
     workersById.set(workerId, entry);
 
     worker.on("message", (msg) => {
@@ -121,30 +143,88 @@ export function executePool(
           return;
         }
 
-        clearTimeout(entry.timer);
-        entry.timer = null;
-        state = onTestStarted(state, workerId, msg.callId, nowMs());
-        if (entry.timeoutMs > 0) {
+        clearTimers(entry);
+        const startedAt = nowMs();
+        entry.startedAt = startedAt;
+        state = onTestStarted(state, workerId, msg.callId, startedAt);
+
+        if (entry.timeoutMs !== null) {
           const callId = entry.callId;
           entry.timer = setTimeout(() => {
-            if (workersById.get(workerId) !== entry) {
+            entry.timer = null;
+            if (
+              workersById.get(workerId) !== entry ||
+              entry.callId !== callId
+            ) {
               return;
             }
-            step((s) => onWorkerTimedOut(s, workerId, callId, nowMs()));
+
+            entry.timeoutImmediate = setImmediate(() => {
+              entry.timeoutImmediate = null;
+              if (
+                workersById.get(workerId) !== entry ||
+                entry.callId !== callId
+              ) {
+                return;
+              }
+
+              step((s) => onWorkerTimedOut(s, workerId, callId, nowMs()));
+            });
           }, entry.timeoutMs);
+        }
+      } else if (msg.type === "completed") {
+        if (entry.callId === null || msg.callId !== entry.callId) {
+          return;
+        }
+
+        clearTimers(entry);
+        const elapsedMs =
+          typeof msg.elapsedMs === "number" ? Math.max(0, msg.elapsedMs) : null;
+
+        if (
+          entry.startedAt !== null &&
+          entry.timeoutMs !== null &&
+          elapsedMs !== null &&
+          elapsedMs >= entry.timeoutMs
+        ) {
+          entry.callId = null;
+          entry.startedAt = null;
+          entry.timeoutMs = null;
+          step((s) => onWorkerTimedOut(s, workerId, msg.callId, nowMs()));
         }
       } else if (msg.type === "result") {
         if (entry.callId === null || msg.callId !== entry.callId) {
           return;
         }
 
-        clearTimeout(entry.timer);
-        entry.timer = null;
+        clearTimers(entry);
+        const startedAt = entry.startedAt;
+        const timeoutMs = entry.timeoutMs;
         entry.callId = null;
-        entry.timeoutMs = 0;
-        const outcome = decodeTestRunResult(msg.result);
+        entry.startedAt = null;
+        entry.timeoutMs = null;
+
         const now = nowMs();
-        step((s) => onTestFinished(s, workerId, msg.callId, outcome, now, now));
+        const elapsedMs =
+          typeof msg.elapsedMs === "number" ? Math.max(0, msg.elapsedMs) : null;
+
+        if (
+          startedAt !== null &&
+          timeoutMs !== null &&
+          elapsedMs !== null &&
+          elapsedMs >= timeoutMs
+        ) {
+          step((s) => onWorkerTimedOut(s, workerId, msg.callId, now));
+        } else {
+          const outcome = decodeTestRunResult(msg.result);
+          const completedAt =
+            startedAt !== null && elapsedMs !== null
+              ? startedAt + elapsedMs
+              : now;
+          step((s) =>
+            onTestFinished(s, workerId, msg.callId, outcome, completedAt, now),
+          );
+        }
       }
     });
 
@@ -173,20 +253,27 @@ export function executePool(
     moduleName,
     fnName,
     testCheckResults,
-    testTimeoutMs,
+    testTimeout,
   ) {
     const entry = workersById.get(workerId);
     if (!entry) {
       return;
     }
+    clearTimers(entry);
     entry.callId = callId;
-    entry.timeoutMs = testTimeoutMs;
-    if (testTimeoutMs > 0) {
+    entry.startedAt = null;
+
+    if (Timeout$isTimeout(testTimeout)) {
+      const testTimeoutMs = Timeout$Timeout$0(testTimeout);
       const loadTimeoutMs = Math.max(testTimeoutMs, MIN_LOAD_TIMEOUT_MS);
+
+      entry.timeoutMs = testTimeoutMs;
       entry.timer = setTimeout(() => {
+        entry.timer = null;
         if (workersById.get(workerId) !== entry || entry.callId !== callId) {
           return;
         }
+
         killWorker(workerId);
         step((s) =>
           onWorkerExited(
@@ -198,7 +285,10 @@ export function executePool(
           ),
         );
       }, loadTimeoutMs);
+    } else {
+      entry.timeoutMs = null;
     }
+
     entry.worker.postMessage({
       type: "run",
       callId,
@@ -218,5 +308,5 @@ export function executePool(
     }
   }
 
-  step(() => poolInit(jobs, workers, checkResults, timeoutMs, nowMs()));
+  step(() => poolInit(jobs, workers, checkResults, timeout, nowMs()));
 }

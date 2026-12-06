@@ -1,5 +1,6 @@
 import gleam/list
 import gleam/string
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome
 import unitest/internal/pool
@@ -111,9 +112,9 @@ fn run_plan_sync(
   plan: List(pool.Job),
   workers: Int,
   check_results: Bool,
-  timeout_ms: Int,
+  timeout: Duration,
   on_result: fn(outcome.TestResult) -> Nil,
-  callback: fn(List(outcome.TestResult), Int) -> a,
+  callback: fn(List(outcome.TestResult), Duration) -> a,
 ) -> a
 
 type Collector
@@ -146,11 +147,19 @@ pub fn real_pool_produces_valid_durations_test() {
     pool.Run(fixture("pool_fixture_pass_two")),
   ]
 
-  use results, runtime_ms <- run_plan_sync(plan, 2, False, 0, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(
+    plan,
+    2,
+    False,
+    duration.milliseconds(0),
+    fn(_) { Nil },
+  )
 
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(results) == 2
-  assert list.all(results, fn(result) { result.duration_ms >= 0 })
+  assert list.all(results, fn(result) {
+    duration.to_milliseconds(result.duration) >= 0
+  })
 }
 
 pub fn real_pool_keeps_running_in_workers_after_crashes_test() {
@@ -161,7 +170,13 @@ pub fn real_pool_keeps_running_in_workers_after_crashes_test() {
     pool.Run(fixture("pool_fixture_off_main_thread")),
   ]
 
-  use results, _ <- run_plan_sync(plan, 1, False, 0, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(0),
+    fn(_) { Nil },
+  )
 
   let outcomes =
     list.map(results, fn(result) {
@@ -183,7 +198,13 @@ pub fn real_pool_isolates_tests_from_timed_out_test_test() {
     pool.Run(fixture("pool_fixture_expect_clean")),
   ]
 
-  use results, _ <- run_plan_sync(plan, 1, False, 120, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(120),
+    fn(_) { Nil },
+  )
 
   let outcomes =
     list.map(results, fn(result) {
@@ -202,7 +223,13 @@ pub fn workers_one_serializes_same_module_tests_test() {
   let plan =
     list.repeat(pool.Run(fixture("pool_fixture_concurrent_w1")), times: 4)
 
-  use results, _ <- run_plan_sync(plan, 1, False, 5000, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(5000),
+    fn(_) { Nil },
+  )
 
   assert list.length(results) == 4
   assert list.all(results, fn(r) { r.outcome == outcome.Passed })
@@ -214,7 +241,13 @@ pub fn workers_two_runs_two_concurrently_test() {
   let plan =
     list.repeat(pool.Run(fixture("pool_fixture_concurrent_w2")), times: 4)
 
-  use results, _ <- run_plan_sync(plan, 2, False, 5000, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    2,
+    False,
+    duration.milliseconds(5000),
+    fn(_) { Nil },
+  )
 
   assert list.length(results) == 4
   assert list.all(results, fn(r) { r.outcome == outcome.Passed })
@@ -227,7 +260,13 @@ pub fn sync_cpu_hang_times_out_and_recovers_test() {
     pool.Run(fixture("pool_fixture_off_main_thread")),
   ]
 
-  use results, _ <- run_plan_sync(plan, 1, False, 80, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(80),
+    fn(_) { Nil },
+  )
 
   let assert [r_hang, r_next] = results
   let assert outcome.Failed(failure) = r_hang.outcome
@@ -244,16 +283,20 @@ pub fn all_skipped_plan_completes_without_workers_test() {
   ]
   let collector = new_collector()
 
-  use results, runtime_ms <- run_plan_sync(plan, 2, False, 1000, fn(result) {
-    record_item(collector, result)
-  })
+  use results, runtime <- run_plan_sync(
+    plan,
+    2,
+    False,
+    duration.milliseconds(1000),
+    fn(result) { record_item(collector, result) },
+  )
 
   let emitted = collected_items(collector)
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(emitted) == 2
   assert list.length(results) == 2
   assert list.all(results, fn(r) {
-    r.outcome == outcome.Skipped && r.duration_ms == 0
+    r.outcome == outcome.Skipped && r.duration == duration.milliseconds(0)
   })
   assert emitted == results
 }
@@ -271,7 +314,13 @@ pub fn queued_results_respect_completion_deadlines_test() {
     }
   }
 
-  use results, _ <- run_plan_sync(plan, 3, False, 70, report)
+  use results, _ <- run_plan_sync(
+    plan,
+    3,
+    False,
+    duration.milliseconds(70),
+    report,
+  )
 
   let assert [first, on_time, late] = results
   assert first.outcome == outcome.Passed
@@ -290,9 +339,13 @@ pub fn stale_outcome_after_timeout_is_ignored_test() {
   let collector = new_collector()
   schedule_stale_messages()
 
-  use results, _ <- run_plan_sync(plan, 1, False, 60, fn(result) {
-    record_item(collector, result)
-  })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(60),
+    fn(result) { record_item(collector, result) },
+  )
 
   let emitted = collected_items(collector)
   assert list.length(emitted) == 4
@@ -311,7 +364,13 @@ pub fn late_linked_crash_does_not_fail_next_test_test() {
     pool.Run(fixture("pool_fixture_sleep_100")),
   ]
 
-  use results, _ <- run_plan_sync(plan, 1, False, 0, fn(_) { Nil })
+  use results, _ <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(0),
+    fn(_) { Nil },
+  )
 
   assert list.length(results) == 2
   assert list.all(results, fn(r) { r.outcome == outcome.Passed })
@@ -320,9 +379,15 @@ pub fn late_linked_crash_does_not_fail_next_test_test() {
 pub fn blocking_sync_call_finishes_pool_without_waiting_for_syscall_test() {
   let plan = [pool.Run(fixture("pool_fixture_blocking_sync_sleep"))]
 
-  use results, runtime_ms <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(
+    plan,
+    1,
+    False,
+    duration.milliseconds(100),
+    fn(_) { Nil },
+  )
 
-  assert runtime_ms < 600
+  assert duration.to_milliseconds(runtime) < 600
   let assert [r] = results
   let assert outcome.Failed(failure) = r.outcome
   assert failure.kind == test_failure.Timeout(100)

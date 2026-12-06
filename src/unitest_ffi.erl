@@ -15,8 +15,8 @@ skip() ->
 now_ms() ->
     erlang:monotonic_time(millisecond).
 
-execute_pool(Jobs, Workers, CheckResults, TimeoutMs, OnResult, OnDone) ->
-    {State, Actions} = unitest@internal@pool:init(Jobs, Workers, CheckResults, TimeoutMs, now_ms()),
+execute_pool(Jobs, Workers, CheckResults, Timeout, OnResult, OnDone) ->
+    {State, Actions} = unitest@internal@pool:init(Jobs, Workers, CheckResults, Timeout, now_ms()),
     Driver = #{
         by_id => #{},
         by_pid => #{},
@@ -76,15 +76,15 @@ run_driver(State, [{spawn_worker, WorkerId} | Rest], Driver) ->
     run_driver(State1, More ++ Rest, Driver);
 run_driver(
     State,
-    [{run_test, WorkerId, CallId, ModuleBin, NameBin, CheckResults, TimeoutMs} | Rest],
+    [{run_test, WorkerId, CallId, ModuleBin, NameBin, CheckResults, Timeout} | Rest],
     Driver
 ) ->
     Parent = self(),
     Start = now_ms(),
     Deadline =
-        case TimeoutMs =< 0 of
-            true -> infinity;
-            false -> Start + TimeoutMs
+        case Timeout of
+            infinity -> infinity;
+            {timeout, TimeoutMs} -> Start + TimeoutMs
         end,
     State1 = unitest@internal@pool:on_test_started(State, WorkerId, CallId, Start),
     {Pid, MonRef} = spawn_monitor(fun() ->

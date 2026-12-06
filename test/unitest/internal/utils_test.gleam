@@ -2,6 +2,7 @@ import birdie
 import gleam/int
 import gleam/list
 import gleam/string
+import gleam/time/duration
 import unitest/internal/utils
 
 pub fn ansi_helpers_wrap_sgr_codes_test() {
@@ -18,7 +19,9 @@ pub fn format_duration_edge_cases_test() {
     3_599_000, 3_600_000, 3_723_000, 90_000_000,
   ]
   |> list.map(fn(ms) {
-    int.to_string(ms) <> " ms -> " <> utils.format_duration_ms(ms)
+    int.to_string(ms)
+    <> " ms -> "
+    <> utils.format_duration(duration.milliseconds(ms))
   })
   |> string.join("\n")
   |> birdie.snap("format_duration across edge cases")

@@ -3,11 +3,24 @@ import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/result
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/test_failure
 
 const max_worker_failures = 3
+
+pub type Timeout {
+  Infinity
+  Timeout(ms: Int)
+}
+
+pub fn timeout_from_duration(value: Duration) -> Timeout {
+  case duration.to_milliseconds(value) {
+    ms if ms > 0 -> Timeout(ms:)
+    _ -> Infinity
+  }
+}
 
 pub type Job {
   Run(discovery.Test)
@@ -23,10 +36,10 @@ pub type Action {
     module: String,
     name: String,
     check_results: Bool,
-    timeout_ms: Int,
+    timeout: Timeout,
   )
   KillWorker(worker_id: Int)
-  Finish(results: List(outcome.TestResult), runtime_ms: Int)
+  Finish(results: List(outcome.TestResult), runtime: Duration)
 }
 
 type BusyEntry {
@@ -46,7 +59,7 @@ pub opaque type State {
     worker_failures: Int,
     results_rev: List(outcome.TestResult),
     check_results: Bool,
-    timeout_ms: Int,
+    timeout: Timeout,
     start_ms: Int,
     finished: Bool,
   )
@@ -54,10 +67,10 @@ pub opaque type State {
 
 pub fn init(
   jobs: List(Job),
-  workers: Int,
-  check_results: Bool,
-  timeout_ms: Int,
-  now_ms: Int,
+  workers workers: Int,
+  check_results check_results: Bool,
+  timeout timeout: Timeout,
+  now_ms now_ms: Int,
 ) -> #(State, List(Action)) {
   let remaining_runnable =
     list.count(jobs, fn(job) {
@@ -79,7 +92,7 @@ pub fn init(
       worker_failures: 0,
       results_rev: [],
       check_results:,
-      timeout_ms:,
+      timeout:,
       start_ms: now_ms,
       finished: False,
     )
@@ -88,20 +101,20 @@ pub fn init(
 
 pub fn for_each_action(
   actions: List(Action),
-  emit: fn(outcome.TestResult) -> Nil,
-  spawn: fn(Int) -> Nil,
-  run: fn(Int, Int, String, String, Bool, Int) -> Nil,
-  kill: fn(Int) -> Nil,
-  finish: fn(List(outcome.TestResult), Int) -> Nil,
+  emit emit: fn(outcome.TestResult) -> Nil,
+  spawn spawn: fn(Int) -> Nil,
+  run run: fn(Int, Int, String, String, Bool, Timeout) -> Nil,
+  kill kill: fn(Int) -> Nil,
+  finish finish: fn(List(outcome.TestResult), Duration) -> Nil,
 ) -> Nil {
   list.each(actions, fn(action) {
     case action {
       EmitResult(result) -> emit(result)
       SpawnWorker(worker_id) -> spawn(worker_id)
-      RunTest(worker_id, call_id, module, name, check_results, timeout_ms) ->
-        run(worker_id, call_id, module, name, check_results, timeout_ms)
+      RunTest(worker_id, call_id, module, name, check_results, timeout) ->
+        run(worker_id, call_id, module, name, check_results, timeout)
       KillWorker(worker_id) -> kill(worker_id)
-      Finish(results, runtime_ms) -> finish(results, runtime_ms)
+      Finish(results, runtime) -> finish(results, runtime)
     }
   })
 }
@@ -144,18 +157,18 @@ pub fn on_test_started(
 
 pub fn on_test_finished(
   state: State,
-  worker_id: Int,
-  call_id: Int,
-  test_outcome: Outcome,
-  completed_at_ms: Int,
-  now_ms: Int,
+  worker_id worker_id: Int,
+  call_id call_id: Int,
+  outcome test_outcome: Outcome,
+  completed_at_ms completed_at_ms: Int,
+  now_ms now_ms: Int,
 ) -> #(State, List(Action)) {
   case current_call(state, worker_id, call_id) {
     Ok(entry) -> {
-      let #(state1, tr) =
+      let #(state1, test_result) =
         complete_busy(state, worker_id, entry, test_outcome, completed_at_ms)
       State(..state1, idle: [worker_id, ..state1.idle])
-      |> pump(now_ms, [EmitResult(tr)])
+      |> pump(now_ms, [EmitResult(test_result)])
     }
     Error(Nil) -> #(state, [])
   }
@@ -167,30 +180,33 @@ pub fn on_worker_timed_out(
   call_id: Int,
   now_ms: Int,
 ) -> #(State, List(Action)) {
-  case current_call(state, worker_id, call_id) {
-    Ok(entry) -> {
+  case state.timeout, current_call(state, worker_id, call_id) {
+    Timeout(timeout_ms), Ok(entry) -> {
       let #(state1, actions_rev) =
-        time_out_busy(state, worker_id, entry, now_ms, [])
+        time_out_busy(state, worker_id, entry, timeout_ms, now_ms, [])
       pump(state1, now_ms, actions_rev)
     }
-    Error(Nil) -> #(state, [])
+    _, _ -> #(state, [])
   }
 }
 
 pub fn on_timeout_tick(state: State, now_ms: Int) -> #(State, List(Action)) {
-  use <- bool.guard(
-    when: state.finished || state.timeout_ms <= 0,
-    return: #(state, []),
-  )
-  let #(state1, actions_rev) =
-    dict.fold(state.busy, #(state, []), fn(acc, worker_id, entry) {
-      let #(cur, acts) = acc
-      case now_ms - entry.start_ms >= cur.timeout_ms {
-        False -> acc
-        True -> time_out_busy(cur, worker_id, entry, now_ms, acts)
-      }
-    })
-  pump(state1, now_ms, actions_rev)
+  use <- bool.guard(when: state.finished, return: #(state, []))
+  case state.timeout {
+    Infinity -> #(state, [])
+    Timeout(timeout_ms) -> {
+      let #(state1, actions_rev) =
+        dict.fold(state.busy, #(state, []), fn(acc, worker_id, entry) {
+          let #(cur, acts) = acc
+          case now_ms - entry.start_ms >= timeout_ms {
+            False -> acc
+            True ->
+              time_out_busy(cur, worker_id, entry, timeout_ms, now_ms, acts)
+          }
+        })
+      pump(state1, now_ms, actions_rev)
+    }
+  }
 }
 
 pub fn on_worker_exited(
@@ -203,7 +219,7 @@ pub fn on_worker_exited(
   use <- bool.guard(when: state.finished, return: #(state, []))
   case dict.get(state.busy, worker_id) {
     Ok(entry) -> {
-      let #(state1, tr) =
+      let #(state1, test_result) =
         complete_busy(
           state,
           worker_id,
@@ -211,19 +227,22 @@ pub fn on_worker_exited(
           outcome.crashed(reason, stack),
           now_ms,
         )
-      pump(state1, now_ms, [EmitResult(tr)])
+      pump(state1, now_ms, [EmitResult(test_result)])
     }
     Error(Nil) -> handle_idle_or_spawning_exit(state, worker_id, reason, now_ms)
   }
 }
 
 pub fn next_timeout_ms(state: State, now_ms: Int) -> Result(Int, Nil) {
-  use <- bool.guard(when: state.timeout_ms <= 0, return: Error(Nil))
-  state.busy
-  |> dict.values
-  |> list.map(fn(entry) { entry.start_ms })
-  |> list.reduce(int.min)
-  |> result.map(fn(start) { int.max(0, start + state.timeout_ms - now_ms) })
+  case state.timeout {
+    Infinity -> Error(Nil)
+    Timeout(timeout_ms) ->
+      state.busy
+      |> dict.values
+      |> list.map(fn(entry) { entry.start_ms })
+      |> list.reduce(int.min)
+      |> result.map(fn(start) { int.max(0, start + timeout_ms - now_ms) })
+  }
 }
 
 fn current_call(
@@ -241,18 +260,13 @@ fn time_out_busy(
   state: State,
   worker_id: Int,
   entry: BusyEntry,
+  timeout_ms: Int,
   now_ms: Int,
   actions_rev: List(Action),
 ) -> #(State, List(Action)) {
-  let #(state1, tr) =
-    complete_busy(
-      state,
-      worker_id,
-      entry,
-      outcome.timeout(state.timeout_ms),
-      now_ms,
-    )
-  #(state1, [EmitResult(tr), KillWorker(worker_id), ..actions_rev])
+  let #(state1, test_result) =
+    complete_busy(state, worker_id, entry, outcome.timeout(timeout_ms), now_ms)
+  #(state1, [EmitResult(test_result), KillWorker(worker_id), ..actions_rev])
 }
 
 fn complete_busy(
@@ -262,18 +276,18 @@ fn complete_busy(
   test_outcome: Outcome,
   now_ms: Int,
 ) -> #(State, outcome.TestResult) {
-  let tr =
+  let test_result =
     outcome.TestResult(
       item: entry.item,
       outcome: test_outcome,
-      duration_ms: int.max(0, now_ms - entry.start_ms),
+      duration: duration.milliseconds(int.max(0, now_ms - entry.start_ms)),
     )
   let next =
     State(..state, busy: dict.delete(state.busy, worker_id), results_rev: [
-      tr,
+      test_result,
       ..state.results_rev
     ])
-  #(next, tr)
+  #(next, test_result)
 }
 
 fn handle_idle_or_spawning_exit(
@@ -321,24 +335,28 @@ fn drain_remaining(
   let drained = State(..state, queue: [], remaining_runnable: 0)
   list.fold(state.queue, #(drained, actions_rev), fn(acc, job) {
     let #(cur, acts) = acc
-    let tr = case job {
+    let test_result = case job {
       Skip(test_) -> skipped_result(test_)
       Run(test_) ->
         outcome.TestResult(
           item: test_,
           outcome: outcome.generic_failure(error_message),
-          duration_ms: 0,
+          duration: duration.milliseconds(0),
         )
     }
-    #(State(..cur, results_rev: [tr, ..cur.results_rev]), [
-      EmitResult(tr),
+    #(State(..cur, results_rev: [test_result, ..cur.results_rev]), [
+      EmitResult(test_result),
       ..acts
     ])
   })
 }
 
 fn skipped_result(test_: discovery.Test) -> outcome.TestResult {
-  outcome.TestResult(item: test_, outcome: outcome.Skipped, duration_ms: 0)
+  outcome.TestResult(
+    item: test_,
+    outcome: outcome.Skipped,
+    duration: duration.milliseconds(0),
+  )
 }
 
 fn pump(
@@ -362,10 +380,13 @@ fn dispatch_loop(
   let active = dict.size(state.busy) + list.length(state.spawning)
   case active < state.limit, state.queue {
     True, [Skip(test_), ..rest] -> {
-      let tr = skipped_result(test_)
+      let test_result = skipped_result(test_)
       let next =
-        State(..state, queue: rest, results_rev: [tr, ..state.results_rev])
-      dispatch_loop(next, now_ms, [EmitResult(tr), ..actions_rev])
+        State(..state, queue: rest, results_rev: [
+          test_result,
+          ..state.results_rev
+        ])
+      dispatch_loop(next, now_ms, [EmitResult(test_result), ..actions_rev])
     }
     True, [Run(test_), ..rest] ->
       case state.idle {
@@ -380,7 +401,7 @@ fn dispatch_loop(
               module: test_.module,
               name: test_.name,
               check_results: state.check_results,
-              timeout_ms: state.timeout_ms,
+              timeout: state.timeout,
             )
           let next =
             State(
@@ -431,10 +452,9 @@ fn finish_pool(
       [KillWorker(id), ..acc]
     })
   let finished_state = State(..state, idle: [], spawning: [], finished: True)
-  let final_action =
-    Finish(
-      results: list.reverse(state.results_rev),
-      runtime_ms: int.max(0, now_ms - state.start_ms),
-    )
+  let runtime =
+    int.max(0, now_ms - state.start_ms)
+    |> duration.milliseconds
+  let final_action = Finish(results: list.reverse(state.results_rev), runtime:)
   #(finished_state, list.reverse([final_action, ..actions_rev]))
 }

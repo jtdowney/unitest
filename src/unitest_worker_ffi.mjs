@@ -55,38 +55,64 @@ async function runTest({
   moduleName,
   callId,
 }) {
+  let startedAt = null;
+  const elapsed = () =>
+    startedAt === null
+      ? null
+      : Math.max(0, Math.round(performance.now() - startedAt));
+
   try {
     const mod = await import(moduleUrl);
+    startedAt = performance.now();
     parentPort.postMessage({ type: "started", callId });
     if (typeof mod[fnName] !== "function") {
-      return { kind: "undef", module: moduleName, function: fnName, arity: 0 };
-    }
-
-    const result = await mod[fnName]();
-    if (checkResults && Result$isError(result)) {
       return {
-        kind: "error_return",
-        reason: stringInspect(Result$Error$0(result)),
+        result: {
+          kind: "undef",
+          module: moduleName,
+          function: fnName,
+          arity: 0,
+        },
+        elapsedMs: elapsed(),
       };
     }
 
-    return { kind: "ran" };
+    const result = await mod[fnName]();
+    const elapsedMs = elapsed();
+    if (checkResults && Result$isError(result)) {
+      return {
+        result: {
+          kind: "error_return",
+          reason: stringInspect(Result$Error$0(result)),
+        },
+        elapsedMs,
+      };
+    }
+
+    return { result: { kind: "ran" }, elapsedMs };
   } catch (e) {
+    const elapsedMs = elapsed();
     if (e && typeof e === "object" && SKIP_SYMBOL in e) {
-      return { kind: "skip" };
+      return { result: { kind: "skip" }, elapsedMs };
     }
 
     if (e instanceof Error && e.gleam_error) {
-      return { kind: "gleam_error", error: normalizeGleamError(e) };
+      return {
+        result: { kind: "gleam_error", error: normalizeGleamError(e) },
+        elapsedMs,
+      };
     }
 
     return {
-      kind: "js_error",
-      is_nullish: e == null,
-      code: typeof e?.code === "string" ? e.code : "",
-      name: typeof e?.name === "string" ? e.name : "",
-      message: e == null ? String(e) : describeError(e),
-      stack: typeof e?.stack === "string" ? e.stack : "",
+      result: {
+        kind: "js_error",
+        is_nullish: e == null,
+        code: typeof e?.code === "string" ? e.code : "",
+        name: typeof e?.name === "string" ? e.name : "",
+        message: e == null ? String(e) : describeError(e),
+        stack: typeof e?.stack === "string" ? e.stack : "",
+      },
+      elapsedMs,
     };
   }
 }
@@ -97,8 +123,9 @@ parentPort.on("message", async (msg) => {
   }
 
   let result;
+  let elapsedMs = null;
   try {
-    result = await runTest(msg);
+    ({ result, elapsedMs } = await runTest(msg));
   } catch (error) {
     result = {
       kind: "js_error",
@@ -110,6 +137,14 @@ parentPort.on("message", async (msg) => {
     };
   }
 
+  if (elapsedMs !== null) {
+    parentPort.postMessage({
+      type: "completed",
+      callId: msg.callId,
+      elapsedMs,
+    });
+  }
+
   await new Promise((resolve) => process.stdout.write("", resolve));
   await new Promise((resolve) => process.stderr.write("", resolve));
 
@@ -117,6 +152,7 @@ parentPort.on("message", async (msg) => {
     type: "result",
     callId: msg.callId,
     result,
+    elapsedMs,
   });
 });
 
