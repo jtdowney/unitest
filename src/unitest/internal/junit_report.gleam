@@ -6,9 +6,9 @@ import gleam/string
 import gleam/string_tree
 import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
+import unitest/internal/format
 import unitest/internal/outcome
 import unitest/internal/test_failure.{type TestFailure}
-import unitest/internal/utils
 import xmb
 
 pub fn encode(
@@ -139,7 +139,7 @@ fn encode_failure(error: TestFailure) -> xmb.Xml {
       file <> ":" <> int.to_string(line)
   }
   let details = test_failure.details_text(error.kind)
-  let body = utils.join_present([location, extra_message, details], "\n")
+  let body = format.join_present([location, extra_message, details], "\n")
   let kind = test_failure.kind_name(error.kind)
 
   let children = case body {

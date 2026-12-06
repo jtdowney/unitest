@@ -20,12 +20,12 @@ import gleam/time/duration.{type Duration}
 import prng/random
 import simplifile
 import unitest/internal/discovery
+import unitest/internal/format
 import unitest/internal/json_report
 import unitest/internal/junit_report
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/pool
 import unitest/internal/test_failure.{type TestFailure}
-import unitest/internal/utils
 
 @internal
 pub type Workers {
@@ -517,9 +517,9 @@ pub fn exit_code(report: Report) -> Int {
 @internal
 pub fn outcome_char(outcome: Outcome, use_color: Bool) -> String {
   case outcome {
-    outcome.Passed -> utils.maybe_color(".", use_color, utils.green)
-    outcome.Failed(_) -> utils.maybe_color("F", use_color, utils.red)
-    outcome.Skipped -> utils.maybe_color("S", use_color, utils.yellow)
+    outcome.Passed -> format.maybe_color(".", use_color, format.green)
+    outcome.Failed(_) -> format.maybe_color("F", use_color, format.red)
+    outcome.Skipped -> format.maybe_color("S", use_color, format.yellow)
   }
 }
 
@@ -529,19 +529,19 @@ pub fn format_trace_line(
   use_color: Bool,
 ) -> String {
   let label = case result.outcome {
-    outcome.Passed -> utils.maybe_color("PASS", use_color, utils.green)
-    outcome.Failed(_) -> utils.maybe_color("FAIL", use_color, utils.red)
-    outcome.Skipped -> utils.maybe_color("SKIP", use_color, utils.yellow)
+    outcome.Passed -> format.maybe_color("PASS", use_color, format.green)
+    outcome.Failed(_) -> format.maybe_color("FAIL", use_color, format.red)
+    outcome.Skipped -> format.maybe_color("SKIP", use_color, format.yellow)
   }
   let name = result.item.module <> "." <> result.item.name
   case result.outcome {
     outcome.Skipped -> label <> "  " <> name
     outcome.Passed | outcome.Failed(_) -> {
       let formatted_duration =
-        utils.maybe_color(
-          "(" <> utils.format_duration(result.duration) <> ")",
+        format.maybe_color(
+          "(" <> format.duration(result.duration) <> ")",
           use_color,
-          utils.dim,
+          format.dim,
         )
       label <> "  " <> name <> " " <> formatted_duration
     }
@@ -671,11 +671,11 @@ pub fn render_summary(report: Report, use_color: Bool) -> String {
     _ -> int.to_string(report.failed) <> " failures"
   }
   let status_color = case report.failed {
-    0 -> utils.green
-    _ -> utils.red
+    0 -> format.green
+    _ -> format.red
   }
   let status_line =
-    utils.maybe_color(
+    format.maybe_color(
       int.to_string(report.passed) <> " passed, " <> failures_text,
       use_color,
       status_color,
@@ -683,14 +683,14 @@ pub fn render_summary(report: Report, use_color: Bool) -> String {
   let skipped_line = case report.skipped {
     0 -> ""
     skipped ->
-      utils.maybe_color(
+      format.maybe_color(
         ", " <> int.to_string(skipped) <> " skipped",
         use_color,
-        utils.yellow,
+        format.yellow,
       )
   }
   let seed_line = "Seed: " <> int.to_string(report.seed)
-  let time_line = "Finished in " <> utils.format_duration(report.runtime)
+  let time_line = "Finished in " <> format.duration(report.runtime)
 
   let failure_details = case report.failures {
     [] -> ""
@@ -704,7 +704,7 @@ pub fn render_summary(report: Report, use_color: Bool) -> String {
     seed_line,
     failure_details,
   ]
-  |> utils.join_present("\n")
+  |> format.join_present("\n")
 }
 
 fn render_slowest(slowest: List(outcome.TestResult)) -> String {
@@ -714,7 +714,7 @@ fn render_slowest(slowest: List(outcome.TestResult)) -> String {
   }
   let entries =
     list.map(slowest, fn(r) {
-      #(utils.format_duration(r.duration), r.item.module <> "." <> r.item.name)
+      #(format.duration(r.duration), r.item.module <> "." <> r.item.name)
     })
   let max_width =
     list.fold(entries, 0, fn(acc, entry) {
@@ -787,7 +787,7 @@ fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
         warnings ->
           io.println_error(
             "Warning: non-literal tags are ignored by tag filtering:\n"
-            <> utils.indented_lines(warnings),
+            <> format.indented_lines(warnings),
           )
       }
 
@@ -993,7 +993,7 @@ pub fn no_match_message(filter: Filter) -> String {
         option.Some(tag) -> "tag " <> tag
       }
       "No tests matched "
-      <> utils.join_present(
+      <> format.join_present(
         [describe_location(filter.location), tag_part],
         " and ",
       )
