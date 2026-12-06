@@ -5,7 +5,7 @@ import gleam/time/duration.{type Duration}
 
 pub fn format_duration(value: Duration) -> String {
   case duration.to_milliseconds(value) {
-    0 -> "< 1ms"
+    n if n <= 0 -> "< 1ms"
     n if n < 1000 -> int.to_string(n) <> "ms"
     n if n < 60_000 -> format_seconds(n)
     n if n < 3_600_000 -> format_minutes(n)
