@@ -27,6 +27,11 @@ pub fn format_duration_edge_cases_test() {
   |> birdie.snap("format_duration across edge cases")
 }
 
+pub fn format_duration_negative_clamps_test() {
+  assert utils.format_duration(duration.milliseconds(-1)) == "< 1ms"
+  assert utils.format_duration(duration.milliseconds(-5)) == "< 1ms"
+}
+
 pub fn join_present_skips_empty_parts_test() {
   assert utils.join_present(["a", "", "b"], ", ") == "a, b"
   assert utils.join_present(["", ""], ", ") == ""
