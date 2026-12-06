@@ -1,0 +1,8 @@
+---
+version: 2.0.2
+title: discovery format_error with unparseable file
+file: ./test/unitest/internal/discovery_test.gleam
+test_name: from_directory_fails_on_unparseable_file_test
+---
+Could not parse test files:
+  <tmp>/broken_test.gleam:1: unexpected token LeftBrace

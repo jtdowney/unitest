@@ -4,5 +4,5 @@ title: format_failure with undef
 file: ./test/unitest/internal/test_failure_test.gleam
 test_name: format_failure_with_undef_test
 ---
-1) m.t (< 1ms)
+1) example_test.calls_missing_function_test (< 1ms)
    Undefined function: my_mod:missing/2

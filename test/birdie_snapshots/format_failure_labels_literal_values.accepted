@@ -4,7 +4,7 @@ title: format_failure labels literal values
 file: ./test/unitest/internal/test_failure_test.gleam
 test_name: format_failure_labels_literal_values_test
 ---
-1) m.t (< 1ms)
+1) math_test.compares_literals_test (< 1ms)
 
      assert 5 == 6
 

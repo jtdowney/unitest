@@ -5,15 +5,17 @@ import gleam/option.{type Option}
 import gleam/string
 import gleam/time/duration
 import simplifile
-import temporary
+import support
 import unitest
 import unitest/internal/discovery
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/pool
-import unitest/internal/test_failure.{type TestFailure}
+import unitest/internal/test_failure
 
 pub fn main() -> Nil {
-  unitest.main()
+  unitest.defaults()
+  |> unitest.auto_workers
+  |> unitest.run
 }
 
 fn default_opts() -> unitest.CliOptions {
@@ -39,13 +41,6 @@ fn make_result(
     item:,
     outcome:,
     duration: duration.milliseconds(duration_ms),
-  )
-}
-
-fn generic_failure(message: String) -> TestFailure {
-  test_failure.TestFailure(
-    location: option.None,
-    kind: test_failure.Generic(message:),
   )
 }
 
@@ -91,13 +86,10 @@ fn make_cli_opts(
 fn resolve_package_name_with_content(
   content: String,
 ) -> Result(String, String) {
-  let assert Ok(result) = {
-    use dir <- temporary.create(temporary.directory())
-    let path = dir <> "/gleam.toml"
-    let assert Ok(Nil) = simplifile.write(to: path, contents: content)
-    unitest.resolve_package_name(path)
-  }
-  result
+  use dir <- support.with_temp_dir()
+  let path = dir <> "/gleam.toml"
+  let assert Ok(Nil) = simplifile.write(to: path, contents: content)
+  unitest.resolve_package_name(path)
 }
 
 pub fn exit_code_one_when_failures_test() {
@@ -253,11 +245,6 @@ pub fn parse_accepts_zero_timeout_test() {
   assert opts.timeout == option.Some(duration.milliseconds(0))
 }
 
-pub fn parse_defaults_timeout_to_none_test() {
-  let assert Ok(opts) = unitest.parse_cli_args([])
-  assert opts.timeout == option.None
-}
-
 pub fn parse_empty_args_test() {
   let result = unitest.parse_cli_args([])
   assert result == Ok(default_opts())
@@ -365,15 +352,24 @@ pub fn parse_rejects_non_positive_slowest_test() {
 }
 
 pub fn parse_rejects_invalid_test_filters_test() {
-  let invalid_inputs = ["foo_test", "some/module", "foo.", ".bar_test", "."]
-  list.each(invalid_inputs, fn(input) {
-    assert unitest.parse_cli_args(["--test", input])
-      == Error(
-        "Invalid --test format: '"
-        <> input
-        <> "'. Expected: module/path.function_name",
-      )
-  })
+  assert unitest.parse_cli_args(["--test", "foo_test"])
+    == Error(
+      "Invalid --test format: 'foo_test'. Expected: module/path.function_name",
+    )
+  assert unitest.parse_cli_args(["--test", "some/module"])
+    == Error(
+      "Invalid --test format: 'some/module'. Expected: module/path.function_name",
+    )
+  assert unitest.parse_cli_args(["--test", "foo."])
+    == Error(
+      "Invalid --test format: 'foo.'. Expected: module/path.function_name",
+    )
+  assert unitest.parse_cli_args(["--test", ".bar_test"])
+    == Error(
+      "Invalid --test format: '.bar_test'. Expected: module/path.function_name",
+    )
+  assert unitest.parse_cli_args(["--test", "."])
+    == Error("Invalid --test format: '.'. Expected: module/path.function_name")
 }
 
 pub fn parse_rejects_negative_timeout_test() {
@@ -382,11 +378,10 @@ pub fn parse_rejects_negative_timeout_test() {
 }
 
 pub fn parse_rejects_non_positive_workers_test() {
-  let invalid_inputs = ["0", "-1"]
-  list.each(invalid_inputs, fn(input) {
-    assert unitest.parse_cli_args(["--workers", input])
-      == Error("Workers must be positive")
-  })
+  assert unitest.parse_cli_args(["--workers", "0"])
+    == Error("Workers must be positive")
+  assert unitest.parse_cli_args(["--workers", "-1"])
+    == Error("Workers must be positive")
 }
 
 pub fn parse_rejects_unexpected_arguments_test() {
@@ -570,12 +565,21 @@ pub fn format_trace_line_formats_pass_fail_skip_test() {
   assert unitest.format_trace_line(make_result(t, outcome.Passed, 0), False)
     == "PASS  my/mod.work_test (< 1ms)"
   assert unitest.format_trace_line(
-      make_result(t, outcome.Failed(generic_failure("x")), 14),
+      make_result(t, outcome.Failed(support.generic_failure("x")), 14),
       False,
     )
     == "FAIL  my/mod.work_test (14ms)"
   assert unitest.format_trace_line(make_result(t, outcome.Skipped, 0), False)
     == "SKIP  my/mod.work_test"
+  assert unitest.format_trace_line(make_result(t, outcome.Passed, 0), True)
+    == "\u{001b}[32mPASS\u{001b}[39m  my/mod.work_test \u{001b}[2m(< 1ms)\u{001b}[22m"
+  assert unitest.format_trace_line(
+      make_result(t, outcome.Failed(support.generic_failure("x")), 14),
+      True,
+    )
+    == "\u{001b}[31mFAIL\u{001b}[39m  my/mod.work_test \u{001b}[2m(14ms)\u{001b}[22m"
+  assert unitest.format_trace_line(make_result(t, outcome.Skipped, 0), True)
+    == "\u{001b}[33mSKIP\u{001b}[39m  my/mod.work_test"
 }
 
 pub fn render_summary_with_slowest_excludes_skipped_and_caps_header_count_test() {
@@ -640,7 +644,8 @@ pub fn ensure_location_backfills_missing_file_and_line_test() {
       start_line: 17,
       end_line: 24,
     )
-  let result = make_result(t, outcome.Failed(generic_failure("boom")), 5)
+  let result =
+    make_result(t, outcome.Failed(support.generic_failure("boom")), 5)
   let normalized = unitest.ensure_location(result)
   let assert outcome.Failed(error) = normalized.outcome
   assert error.location
@@ -701,7 +706,7 @@ pub fn summarize_results_counts_outcomes_and_populates_metadata_test() {
   let t4 = make_test("foo", "d_test", [])
   let results = [
     make_result(t1, outcome.Passed, 12),
-    make_result(t2, outcome.Failed(generic_failure("bad")), 35),
+    make_result(t2, outcome.Failed(support.generic_failure("bad")), 35),
     make_result(t3, outcome.Skipped, 0),
     make_result(t4, outcome.Passed, 80),
   ]
@@ -739,7 +744,7 @@ pub fn summarize_results_preserves_failure_order_test() {
       kind: test_failure.Generic(message: "exact"),
     )
   let results = [
-    make_result(t1, outcome.Failed(generic_failure("first")), 5),
+    make_result(t1, outcome.Failed(support.generic_failure("first")), 5),
     make_result(t2, outcome.Failed(located), 8),
   ]
 
@@ -977,6 +982,7 @@ pub fn only_file_resolves_explicit_paths_test() {
     )
   }
 
+  assert plan_for("test/wibble.gleam") == Ok([pool.Run(t1)])
   assert plan_for(cwd <> "/test/wibble.gleam") == Ok([pool.Run(t1)])
   assert plan_for(cwd <> "//test/./wibble.gleam") == Ok([pool.Run(t1)])
   assert plan_for("./test/wibble.gleam") == Ok([pool.Run(t1)])
@@ -1040,57 +1046,6 @@ pub fn only_file_absolute_path_outside_project_filter_test() {
 
   assert result
     == Error("No tests matched file /does/not/exist/test/wibble.gleam")
-}
-
-pub fn only_file_filter_test() {
-  let t1 =
-    make_test_at(
-      module: "foo",
-      name: "a_test",
-      tags: [],
-      path: "test/foo.gleam",
-      start_line: 10,
-      end_line: 20,
-    )
-  let t2 =
-    make_test_at(
-      module: "bar",
-      name: "b_test",
-      tags: [],
-      path: "test/bar.gleam",
-      start_line: 5,
-      end_line: 15,
-    )
-
-  let result =
-    unitest.plan(
-      [t1, t2],
-      make_cli_opts(unitest.OnlyFile("test/foo.gleam"), option.None),
-      [],
-    )
-
-  assert result == Ok([pool.Run(t1)])
-}
-
-pub fn only_file_relative_path_filter_test() {
-  let t1 =
-    make_test_at(
-      module: "foo",
-      name: "a_test",
-      tags: [],
-      path: "test/foo.gleam",
-      start_line: 10,
-      end_line: 20,
-    )
-
-  let result =
-    unitest.plan(
-      [t1],
-      make_cli_opts(unitest.OnlyFile("foo.gleam"), option.None),
-      [],
-    )
-
-  assert result == Ok([pool.Run(t1)])
 }
 
 pub fn only_tag_filter_test() {
@@ -1226,9 +1181,21 @@ pub fn no_match_message_combines_file_and_tag_test() {
 
 pub fn outcome_char_maps_variants_test() {
   assert unitest.outcome_char(outcome.Passed, False) == "."
-  assert unitest.outcome_char(outcome.Failed(generic_failure("error")), False)
+  assert unitest.outcome_char(
+      outcome.Failed(support.generic_failure("error")),
+      False,
+    )
     == "F"
   assert unitest.outcome_char(outcome.Skipped, False) == "S"
+  assert unitest.outcome_char(outcome.Passed, True)
+    == "\u{001b}[32m.\u{001b}[39m"
+  assert unitest.outcome_char(
+      outcome.Failed(support.generic_failure("error")),
+      True,
+    )
+    == "\u{001b}[31mF\u{001b}[39m"
+  assert unitest.outcome_char(outcome.Skipped, True)
+    == "\u{001b}[33mS\u{001b}[39m"
 }
 
 pub fn plan_all_with_no_filter_test() {
@@ -1244,18 +1211,18 @@ pub fn plan_all_with_no_filter_test() {
 pub fn render_summary_multiple_failures_with_skipped_test() {
   let first_failure =
     unitest.FailureRecord(
-      item: make_test("foo", "bad_test", []),
+      item: make_test("math_test", "addition_test", []),
       error: test_failure.TestFailure(
-        location: test_failure.location("test/foo.gleam", 12),
+        location: test_failure.location("test/math_test.gleam", 12),
         kind: test_failure.Generic(message: "boom"),
       ),
       duration: duration.milliseconds(5),
     )
   let second_failure =
     unitest.FailureRecord(
-      item: make_test("bar", "worse_test", []),
+      item: make_test("worker_test", "timeout_test", []),
       error: test_failure.TestFailure(
-        location: test_failure.location("test/bar.gleam", 30),
+        location: test_failure.location("test/worker_test.gleam", 30),
         kind: test_failure.Timeout(timeout_ms: 1000),
       ),
       duration: duration.milliseconds(1000),
@@ -1292,9 +1259,9 @@ pub fn render_summary_no_failures_test() {
 pub fn render_summary_one_failure_test() {
   let failure =
     unitest.FailureRecord(
-      item: make_test("foo", "bad_test", []),
+      item: make_test("math_test", "addition_test", []),
       error: test_failure.TestFailure(
-        location: test_failure.location("test/foo.gleam", 12),
+        location: test_failure.location("test/math_test.gleam", 12),
         kind: test_failure.Generic(message: "boom"),
       ),
       duration: duration.milliseconds(5),
@@ -1370,29 +1337,25 @@ pub fn parse_json_report_file_allows_trace_and_slowest_test() {
 }
 
 pub fn write_report_file_writes_file_with_trailing_newline_test() {
-  let assert Ok(Nil) = {
-    use dir <- temporary.create(temporary.directory())
-    let path = dir <> "/report.json"
-    let assert Ok(Nil) = unitest.write_report_file("JSON", path, "{\"seed\":1}")
-    let assert Ok(contents) = simplifile.read(path)
-    assert contents == "{\"seed\":1}\n"
-    Nil
-  }
+  use dir <- support.with_temp_dir()
+  let path = dir <> "/report.json"
+  let assert Ok(Nil) = unitest.write_report_file("JSON", path, "{\"seed\":1}")
+  let assert Ok(contents) = simplifile.read(path)
+  assert contents == "{\"seed\":1}\n"
+  Nil
 }
 
 pub fn write_report_file_fails_when_parent_dir_missing_test() {
-  let assert Ok(Nil) = {
-    use dir <- temporary.create(temporary.directory())
-    let path = dir <> "/missing/report.json"
-    let assert Error(message) = unitest.write_report_file("JSON", path, "{}")
-    assert message
-      == "Error: Could not write JSON report to "
-      <> path
-      <> ": "
-      <> simplifile.describe_error(simplifile.Enoent)
-    assert simplifile.is_directory(dir <> "/missing") == Ok(False)
-    Nil
-  }
+  use dir <- support.with_temp_dir()
+  let path = dir <> "/missing/report.json"
+  let assert Error(message) = unitest.write_report_file("JSON", path, "{}")
+  assert message
+    == "Error: Could not write JSON report to "
+    <> path
+    <> ": "
+    <> simplifile.describe_error(simplifile.Enoent)
+  assert simplifile.is_directory(dir <> "/missing") == Ok(False)
+  Nil
 }
 
 pub fn parse_junit_report_file_test() {

@@ -4,7 +4,7 @@ title: format_failure with source snippet
 file: ./test/unitest/internal/test_failure_test.gleam
 test_name: format_failure_includes_source_snippet_test
 ---
-1) mod.test (< 1ms)
+1) math_test.checks_value_test (< 1ms)
 
      assert x == 5
    failed

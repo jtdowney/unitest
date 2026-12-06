@@ -2,7 +2,7 @@ import birdie
 import gleam/option
 import gleam/time/duration
 import simplifile
-import temporary
+import support
 import unitest/internal/test_failure.{type TestFailure}
 
 fn binary_operator_failure(
@@ -29,25 +29,15 @@ fn frame(module: String, file: String) -> test_failure.StackFrame {
   )
 }
 
-fn generic_failure(message: String) -> TestFailure {
-  test_failure.TestFailure(
-    location: option.None,
-    kind: test_failure.Generic(message:),
-  )
-}
-
 fn with_snippet_file(run: fn(String) -> a) -> a {
-  let assert Ok(result) = {
-    use path <- temporary.create(temporary.file())
-    let assert Ok(Nil) =
-      simplifile.write(
-        path,
-        "hello   world
+  use path <- support.with_temp_file()
+  let assert Ok(Nil) =
+    simplifile.write(
+      path,
+      "hello   world
 ",
-      )
-    run(path)
-  }
-  result
+    )
+  run(path)
 }
 
 pub fn drop_internal_frames_keeps_user_drops_unitest_test() {
@@ -83,27 +73,24 @@ pub fn extract_snippet_extracts_content_from_file_test() {
     == Ok("world")
 }
 
-pub fn extract_snippet_returns_none_for_invalid_range_test() {
-  let result =
-    test_failure.extract_snippet("any_file.gleam", test_failure.ByteSpan(10, 5))
-  assert result == Error(Nil)
+pub fn extract_snippet_returns_error_test() {
+  assert test_failure.extract_snippet(
+      "any_file.gleam",
+      test_failure.ByteSpan(10, 5),
+    )
+    == Error(Nil)
   assert test_failure.byte_span(10, 5) == option.None
-}
-
-pub fn extract_snippet_returns_none_for_invalid_start_test() {
-  let result =
-    test_failure.extract_snippet("any_file.gleam", test_failure.ByteSpan(0, 10))
-  assert result == Error(Nil)
+  assert test_failure.extract_snippet(
+      "any_file.gleam",
+      test_failure.ByteSpan(0, 10),
+    )
+    == Error(Nil)
   assert test_failure.byte_span(0, 10) == option.None
-}
-
-pub fn extract_snippet_returns_none_for_missing_file_test() {
-  let result =
-    test_failure.extract_snippet(
+  assert test_failure.extract_snippet(
       "nonexistent_file_12345.gleam",
       test_failure.ByteSpan(1, 10),
     )
-  assert result == Error(Nil)
+    == Error(Nil)
 }
 
 pub fn extract_snippet_trims_whitespace_test() {
@@ -113,11 +100,11 @@ pub fn extract_snippet_trims_whitespace_test() {
 }
 
 pub fn format_failure_generic_test() {
-  let failure = generic_failure("Assertion failed: expected True")
+  let failure = support.generic_failure("Assertion failed: expected True")
   test_failure.format_failure(
     index: 1,
-    module: "my_module",
-    name: "my_test",
+    module: "math_test",
+    name: "addition_test",
     duration: duration.milliseconds(42),
     error: failure,
     source: option.None,
@@ -129,13 +116,13 @@ pub fn format_failure_generic_test() {
 pub fn format_failure_includes_location_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure("failed"),
+      ..support.generic_failure("failed"),
       location: test_failure.location("test/foo_test.gleam", 25),
     )
   test_failure.format_failure(
     index: 1,
-    module: "mod",
-    name: "test",
+    module: "foo_test",
+    name: "checks_location_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -145,11 +132,11 @@ pub fn format_failure_includes_location_test() {
 }
 
 pub fn format_failure_includes_source_snippet_test() {
-  let failure = generic_failure("failed")
+  let failure = support.generic_failure("failed")
   test_failure.format_failure(
     index: 1,
-    module: "mod",
-    name: "test",
+    module: "math_test",
+    name: "checks_value_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.Some("assert x == 5"),
@@ -168,8 +155,8 @@ pub fn format_failure_labels_expression_values_test() {
 
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "math_test",
+    name: "compares_expression_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.Some("assert x == 6"),
@@ -188,8 +175,8 @@ pub fn format_failure_labels_literal_values_test() {
 
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "math_test",
+    name: "compares_literals_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.Some("assert 5 == 6"),
@@ -201,13 +188,13 @@ pub fn format_failure_labels_literal_values_test() {
 pub fn format_failure_omits_location_when_file_empty_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure("err"),
+      ..support.generic_failure("err"),
       location: test_failure.location("", 10),
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "missing_file_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -219,13 +206,13 @@ pub fn format_failure_omits_location_when_file_empty_test() {
 pub fn format_failure_omits_location_when_line_zero_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure("err"),
+      ..support.generic_failure("err"),
       location: test_failure.location("test.gleam", 0),
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "missing_line_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -244,22 +231,22 @@ pub fn format_failure_with_binary_operator_test() {
 
   test_failure.format_failure(
     index: 1,
-    module: "mod",
-    name: "test",
+    module: "math_test",
+    name: "equality_test",
     duration: duration.milliseconds(0),
     error: failure,
-    source: option.Some("assert x == 6"),
+    source: option.None,
     use_color: False,
   )
   |> birdie.snap("format_failure with binary operator")
 }
 
 pub fn format_failure_with_color_test() {
-  let failure = generic_failure("failed")
+  let failure = support.generic_failure("failed")
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "colored_failure_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -276,8 +263,8 @@ pub fn format_failure_with_crashed_reason_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "worker_test",
+    name: "crashes_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -307,8 +294,8 @@ pub fn format_failure_with_crashed_stack_frames_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "worker_test",
+    name: "crashes_with_stack_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -330,16 +317,16 @@ pub fn format_failure_omits_unknown_frame_arity_test() {
         ),
       ]),
     )
-  assert test_failure.format_failure(
-      index: 1,
-      module: "m",
-      name: "t",
-      duration: duration.milliseconds(0),
-      error: failure,
-      source: option.None,
-      use_color: False,
-    )
-    == "1) m.t (< 1ms)\n   Process crashed: boom\n  in app:run (src/app.mjs:10)"
+  test_failure.format_failure(
+    index: 1,
+    module: "worker_test",
+    name: "js_crash_test",
+    duration: duration.milliseconds(0),
+    error: failure,
+    source: option.None,
+    use_color: False,
+  )
+  |> birdie.snap("format_failure omits unknown frame arity")
 }
 
 pub fn format_failure_with_function_call_test() {
@@ -358,14 +345,41 @@ pub fn format_failure_with_function_call_test() {
 
   test_failure.format_failure(
     index: 1,
-    module: "mod",
-    name: "test",
+    module: "string_test",
+    name: "checks_length_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
     use_color: False,
   )
   |> birdie.snap("format_failure with function call args")
+}
+
+pub fn format_failure_skips_unevaluated_function_call_args_test() {
+  let failure =
+    test_failure.TestFailure(
+      location: option.None,
+      kind: test_failure.Assert(
+        message: "Assertion failed",
+        span: option.None,
+        kind: test_failure.FunctionCall(arguments: [
+          test_failure.Expression("\"hello\""),
+          test_failure.Unevaluated,
+          test_failure.Literal("5"),
+        ]),
+      ),
+    )
+
+  test_failure.format_failure(
+    index: 1,
+    module: "string_test",
+    name: "skips_unevaluated_arg_test",
+    duration: duration.milliseconds(0),
+    error: failure,
+    source: option.None,
+    use_color: False,
+  )
+  |> birdie.snap("format_failure skips unevaluated function call args")
 }
 
 pub fn format_failure_with_let_assert_test() {
@@ -381,8 +395,8 @@ pub fn format_failure_with_let_assert_test() {
 
   test_failure.format_failure(
     index: 1,
-    module: "mod",
-    name: "test",
+    module: "parser_test",
+    name: "parses_input_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -399,8 +413,8 @@ pub fn format_failure_with_panic_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "panics_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -417,8 +431,8 @@ pub fn format_failure_with_timeout_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "worker_test",
+    name: "times_out_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -435,8 +449,8 @@ pub fn format_failure_with_todo_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "todo_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,
@@ -453,8 +467,8 @@ pub fn format_failure_with_undef_test() {
     )
   test_failure.format_failure(
     index: 1,
-    module: "m",
-    name: "t",
+    module: "example_test",
+    name: "calls_missing_function_test",
     duration: duration.milliseconds(0),
     error: failure,
     source: option.None,

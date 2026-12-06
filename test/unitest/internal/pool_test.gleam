@@ -1,6 +1,8 @@
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option
+import gleam/string
 import gleam/time/duration
 import unitest/internal/discovery
 import unitest/internal/outcome
@@ -397,4 +399,219 @@ pub fn timeout_from_duration_test() {
     == pool.Timeout(500)
   assert pool.timeout_from_duration(duration.milliseconds(0)) == pool.Infinity
   assert pool.timeout_from_duration(duration.milliseconds(-10)) == pool.Infinity
+}
+
+pub fn idle_worker_exit_removes_from_idle_without_failing_test() {
+  let t1 = make_test("a_test")
+  let t2 = make_test("b_test")
+
+  let #(s0, _) =
+    pool.init(
+      [pool.Run(t1), pool.Run(t2)],
+      workers: 2,
+      check_results: False,
+      timeout: pool.Infinity,
+      now_ms: 0,
+    )
+  let #(s1, _) = pool.on_worker_ready(s0, 0, 10)
+  let #(s2, _) = pool.on_worker_ready(s1, 1, 20)
+
+  let #(s3, _) =
+    pool.on_test_finished(
+      s2,
+      worker_id: 0,
+      call_id: 0,
+      outcome: outcome.Passed,
+      completed_at_ms: 30,
+      now_ms: 30,
+    )
+  let r1 = outcome.TestResult(t1, outcome.Passed, duration.milliseconds(20))
+
+  let #(s3b, a_unknown) = pool.on_worker_exited(s3, 99, "unknown", [], 35)
+  assert s3b == s3
+  assert a_unknown == []
+
+  let #(s4, a_idle) = pool.on_worker_exited(s3b, 0, "idle crash", [], 40)
+  assert a_idle == []
+
+  let #(_s5, actions) =
+    pool.on_test_finished(
+      s4,
+      worker_id: 1,
+      call_id: 1,
+      outcome: outcome.Passed,
+      completed_at_ms: 50,
+      now_ms: 50,
+    )
+  let r2 = outcome.TestResult(t2, outcome.Passed, duration.milliseconds(30))
+  assert actions
+    == [
+      pool.EmitResult(r2),
+      pool.KillWorker(1),
+      pool.Finish(results: [r1, r2], runtime: duration.milliseconds(50)),
+    ]
+}
+
+type JobOutcome {
+  JobSkip
+  JobPass
+  JobCrash
+  JobTimeout
+}
+
+type RunPending {
+  RunPending(worker_id: Int, call_id: Int, name: String)
+}
+
+fn collect_actions(
+  actions: List(pool.Action),
+  spawning: List(Int),
+  running: List(RunPending),
+  emitted_rev: List(outcome.TestResult),
+  finishes_rev: List(List(outcome.TestResult)),
+) -> #(
+  List(Int),
+  List(RunPending),
+  List(outcome.TestResult),
+  List(List(outcome.TestResult)),
+) {
+  list.fold(
+    actions,
+    #(spawning, running, emitted_rev, finishes_rev),
+    fn(acc, act) {
+      let #(sp, rn, em, fn_) = acc
+      case act {
+        pool.SpawnWorker(id) -> #([id, ..sp], rn, em, fn_)
+        pool.RunTest(worker_id, call_id, _, name, _, _) -> #(
+          sp,
+          [RunPending(worker_id:, call_id:, name:), ..rn],
+          em,
+          fn_,
+        )
+        pool.EmitResult(res) -> #(sp, rn, [res, ..em], fn_)
+        pool.Finish(results, _) -> #(sp, rn, em, [results, ..fn_])
+        pool.KillWorker(_) -> acc
+      }
+    },
+  )
+}
+
+fn drive_step(
+  state: pool.State,
+  outcomes: Dict(String, JobOutcome),
+  spawning: List(Int),
+  running: List(RunPending),
+  emitted_rev: List(outcome.TestResult),
+  finishes_rev: List(List(outcome.TestResult)),
+  now_ms: Int,
+) -> #(List(outcome.TestResult), List(List(outcome.TestResult))) {
+  case spawning, running {
+    [worker_id, ..rest], _ -> {
+      let #(next_state, actions) =
+        pool.on_worker_ready(state, worker_id, now_ms)
+      let #(sp, rn, em, fn_) =
+        collect_actions(actions, rest, running, emitted_rev, finishes_rev)
+      drive_step(next_state, outcomes, sp, rn, em, fn_, now_ms + 1)
+    }
+    [], [item, ..rest] -> {
+      let assert Ok(kind) = dict.get(outcomes, item.name)
+      let #(next_state, actions) = case kind {
+        JobPass ->
+          pool.on_test_finished(
+            state,
+            worker_id: item.worker_id,
+            call_id: item.call_id,
+            outcome: outcome.Passed,
+            completed_at_ms: now_ms,
+            now_ms:,
+          )
+        JobCrash ->
+          pool.on_worker_exited(state, item.worker_id, "boom", [], now_ms)
+        JobTimeout ->
+          pool.on_worker_timed_out(state, item.worker_id, item.call_id, now_ms)
+        JobSkip -> panic as "skipped job should not run"
+      }
+      let #(sp, rn, em, fn_) =
+        collect_actions(actions, [], rest, emitted_rev, finishes_rev)
+      drive_step(next_state, outcomes, sp, rn, em, fn_, now_ms + 1)
+    }
+    [], [] -> #(list.reverse(emitted_rev), list.reverse(finishes_rev))
+  }
+}
+
+fn assert_job_conservation(workers: Int, kinds: List(JobOutcome)) -> Nil {
+  let indexed =
+    list.index_map(kinds, fn(kind, i) { #("t_" <> int.to_string(i), kind) })
+  let jobs =
+    list.map(indexed, fn(pair) {
+      let test_case = make_test(pair.0)
+      case pair.1 {
+        JobSkip -> pool.Skip(test_case)
+        JobPass | JobCrash | JobTimeout -> pool.Run(test_case)
+      }
+    })
+  let outcomes = dict.from_list(indexed)
+
+  let #(init_state, init_actions) =
+    pool.init(
+      jobs,
+      workers:,
+      check_results: False,
+      timeout: pool.Timeout(100),
+      now_ms: 0,
+    )
+  let #(sp, rn, em, fn_) = collect_actions(init_actions, [], [], [], [])
+  let #(emitted, finishes) =
+    drive_step(init_state, outcomes, sp, rn, em, fn_, 1)
+
+  let assert [finish_results] = finishes
+  assert emitted == finish_results
+
+  let emitted_names =
+    list.map(emitted, fn(r) { r.item.name }) |> list.sort(string.compare)
+  let expected_names =
+    list.map(indexed, fn(pair) { pair.0 }) |> list.sort(string.compare)
+  assert emitted_names == expected_names
+
+  list.each(emitted, fn(res) {
+    let assert Ok(kind) = dict.get(outcomes, res.item.name)
+    let expected_outcome = case kind {
+      JobSkip -> outcome.Skipped
+      JobPass -> outcome.Passed
+      JobCrash -> outcome.crashed("boom", [])
+      JobTimeout -> outcome.timeout(100)
+    }
+    assert res.outcome == expected_outcome
+  })
+}
+
+pub fn job_conservation_mixed_outcomes_test() {
+  let mixed = [
+    JobSkip,
+    JobPass,
+    JobCrash,
+    JobSkip,
+    JobTimeout,
+    JobPass,
+    JobCrash,
+    JobTimeout,
+    JobSkip,
+  ]
+
+  assert_job_conservation(1, [])
+  assert_job_conservation(4, [])
+  assert_job_conservation(1, mixed)
+  assert_job_conservation(3, mixed)
+  assert_job_conservation(8, mixed)
+}
+
+pub fn job_conservation_all_failures_replace_workers_test() {
+  assert_job_conservation(2, [JobCrash, JobCrash, JobCrash, JobCrash, JobPass])
+  assert_job_conservation(2, [
+    JobTimeout,
+    JobTimeout,
+    JobTimeout,
+    JobTimeout,
+    JobPass,
+  ])
 }

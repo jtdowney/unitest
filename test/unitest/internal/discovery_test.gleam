@@ -1,10 +1,9 @@
-import gleam/int
+import birdie
 import gleam/list
 import gleam/option
 import gleam/string
-import qcheck
 import simplifile
-import temporary
+import support
 import unitest/internal/discovery
 
 fn line_at(source: String, offset: Int) -> Int {
@@ -28,33 +27,21 @@ fn sort_tests(tests: List(discovery.ParsedTest)) -> List(discovery.ParsedTest) {
   list.sort(tests, fn(a, b) { string.compare(a.name, b.name) })
 }
 
-pub fn byte_offset_to_line_always_positive_property_test() {
-  let gen = qcheck.tuple2(qcheck.bounded_int(1, 100), qcheck.bounded_int(0, 50))
-  use pair <- qcheck.given(gen)
-  let #(line_count, offset_within) = pair
-  let source =
-    list.repeat("line", line_count)
-    |> string.join("\n")
-  let max_offset = string.code_unit_size(source) - 1
-  let offset = int.clamp(offset_within, 0, int.max(0, max_offset))
-  assert line_at(source, offset) >= 1
-}
+pub fn byte_offset_to_line_maps_boundaries_test() {
+  assert line_at("", 0) == 1
+  assert line_at("abc", 0) == 1
+  assert line_at("abc", 3) == 1
 
-pub fn byte_offset_to_line_monotonic_test() {
-  let source = "abcd\nabcd\nabcd"
-  let first_newline = 4
-  let second_newline = 9
-  assert line_at(source, first_newline - 1) == 1
-  assert line_at(source, first_newline + 1) == 2
-  assert line_at(source, second_newline + 1) == 3
-}
-
-pub fn byte_offset_to_line_offset_zero_is_line_one_property_test() {
-  use line_count <- qcheck.given(qcheck.bounded_int(1, 100))
-  let source =
-    list.repeat("line", line_count)
-    |> string.join("\n")
+  let source = "ab\ncd\n"
   assert line_at(source, 0) == 1
+  assert line_at(source, 2) == 1
+  assert line_at(source, 3) == 2
+  assert line_at(source, 5) == 2
+  assert line_at(source, 6) == 3
+
+  assert line_at("\n\n", 0) == 1
+  assert line_at("\n\n", 1) == 2
+  assert line_at("\n\n", 2) == 3
 }
 
 pub fn line_span_after_non_ascii_text_test() {
@@ -246,53 +233,47 @@ pub fn allows_parameterized_private_or_inactive_target_functions_test() {
 }
 
 pub fn from_directory_fails_on_unparseable_file_test() {
-  let assert Ok(Nil) = {
-    use dir <- temporary.create(temporary.directory())
-    let broken = dir <> "/broken_test.gleam"
-    let assert Ok(Nil) = simplifile.write(broken, "pub fn broken_test( {")
-    let expected =
-      discovery.ModuleErrors(
-        read_errors: [],
-        parse_errors: [
-          discovery.ParseError(
-            path: broken,
-            line: option.Some(1),
-            detail: "unexpected token LeftBrace",
-          ),
-        ],
-        invalid_signatures: [],
-      )
-    assert discovery.from_directory(dir) == Error(expected)
-    assert discovery.format_error(expected)
-      == "Could not parse test files:\n  "
-      <> broken
-      <> ":1: unexpected token LeftBrace"
-    Nil
-  }
+  use dir <- support.with_temp_dir()
+  let broken = dir <> "/broken_test.gleam"
+  let assert Ok(Nil) = simplifile.write(broken, "pub fn broken_test( {")
+  let expected =
+    discovery.ModuleErrors(
+      read_errors: [],
+      parse_errors: [
+        discovery.ParseError(
+          path: broken,
+          line: option.Some(1),
+          detail: "unexpected token LeftBrace",
+        ),
+      ],
+      invalid_signatures: [],
+    )
+  assert discovery.from_directory(dir) == Error(expected)
+  discovery.format_error(expected)
+  |> string.replace(each: dir, with: "<tmp>")
+  |> birdie.snap("discovery format_error with unparseable file")
 }
 
 pub fn from_directory_fails_on_invalid_signature_with_line_test() {
-  let assert Ok(Nil) = {
-    use dir <- temporary.create(temporary.directory())
-    let path = dir <> "/sig_test.gleam"
-    let assert Ok(Nil) =
-      simplifile.write(
-        path,
-        "pub fn ok_test() { Nil }\npub fn bad_test(x: Int) { x }\n",
-      )
-    let expected =
-      discovery.ModuleErrors(
-        read_errors: [],
-        parse_errors: [],
-        invalid_signatures: [
-          discovery.SignatureError(path:, line: 2, name: "bad_test", arity: 1),
-        ],
-      )
-    assert discovery.from_directory(dir) == Error(expected)
-    assert discovery.format_error(expected)
-      == "Test functions must take 0 arguments:\n  " <> path <> ":2: bad_test/1"
-    Nil
-  }
+  use dir <- support.with_temp_dir()
+  let path = dir <> "/sig_test.gleam"
+  let assert Ok(Nil) =
+    simplifile.write(
+      path,
+      "pub fn ok_test() { Nil }\npub fn bad_test(x: Int) { x }\n",
+    )
+  let expected =
+    discovery.ModuleErrors(
+      read_errors: [],
+      parse_errors: [],
+      invalid_signatures: [
+        discovery.SignatureError(path:, line: 2, name: "bad_test", arity: 1),
+      ],
+    )
+  assert discovery.from_directory(dir) == Error(expected)
+  discovery.format_error(expected)
+  |> string.replace(each: dir, with: "<tmp>")
+  |> birdie.snap("discovery format_error with invalid signature")
 }
 
 pub fn format_error_formats_directory_and_read_errors_test() {
@@ -302,37 +283,47 @@ pub fn format_error_formats_directory_and_read_errors_test() {
     == "Could not read test directory: "
     <> simplifile.describe_error(simplifile.Enoent)
 
-  let read_msg =
-    discovery.format_error(
-      discovery.ModuleErrors(
-        read_errors: [#("test/unreadable_test.gleam", simplifile.Eacces)],
-        parse_errors: [],
-        invalid_signatures: [],
-      ),
-    )
-  assert read_msg
-    == "Could not read test files:\n  test/unreadable_test.gleam: "
-    <> simplifile.describe_error(simplifile.Eacces)
+  discovery.format_error(
+    discovery.ModuleErrors(
+      read_errors: [#("test/unreadable_test.gleam", simplifile.Eacces)],
+      parse_errors: [
+        discovery.ParseError(
+          path: "test/broken_test.gleam",
+          line: option.Some(4),
+          detail: "unexpected token LeftBrace",
+        ),
+        discovery.ParseError(
+          path: "test/eof_test.gleam",
+          line: option.None,
+          detail: "unexpected end of input",
+        ),
+      ],
+      invalid_signatures: [
+        discovery.SignatureError(
+          path: "test/sig_test.gleam",
+          line: 2,
+          name: "bad_test",
+          arity: 1,
+        ),
+      ],
+    ),
+  )
+  |> birdie.snap("discovery format_error with combined module errors")
+}
 
-  let parse_msg =
-    discovery.format_error(
-      discovery.ModuleErrors(
-        read_errors: [],
-        parse_errors: [
-          discovery.ParseError(
-            path: "test/broken_test.gleam",
-            line: option.Some(4),
-            detail: "unexpected token LeftBrace",
-          ),
-          discovery.ParseError(
-            path: "test/eof_test.gleam",
-            line: option.None,
-            detail: "unexpected end of input",
-          ),
-        ],
-        invalid_signatures: [],
-      ),
-    )
-  assert parse_msg
-    == "Could not parse test files:\n  test/broken_test.gleam:4: unexpected token LeftBrace\n  test/eof_test.gleam: unexpected end of input"
+pub fn from_directory_missing_dir_returns_directory_error_test() {
+  use dir <- support.with_temp_dir()
+  assert discovery.from_directory(dir <> "/missing")
+    == Error(discovery.DirectoryError(simplifile.Enoent))
+}
+
+pub fn unknown_target_attribute_excludes_test_on_all_targets_test() {
+  let source =
+    "@target(nix)\npub fn other_test() { Nil }\npub fn real_test() { Nil }\n"
+  let assert Ok(erl) =
+    discovery.parse_module_for_target(source, discovery.Erlang)
+  let assert Ok(js) =
+    discovery.parse_module_for_target(source, discovery.JavaScript)
+  assert list.map(erl, parsed_test_name) == ["real_test"]
+  assert list.map(js, parsed_test_name) == ["real_test"]
 }

@@ -4,5 +4,5 @@ title: format_failure omits location when line zero
 file: ./test/unitest/internal/test_failure_test.gleam
 test_name: format_failure_omits_location_when_line_zero_test
 ---
-1) m.t (< 1ms)
+1) example_test.missing_line_test (< 1ms)
    err
