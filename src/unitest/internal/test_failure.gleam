@@ -5,6 +5,7 @@ import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 import gleam/string
+import gleam/time/duration.{type Duration}
 import simplifile
 import unitest/internal/utils
 
@@ -81,12 +82,12 @@ pub fn format_failure(
   index index: Int,
   module module: String,
   name name: String,
-  duration_ms duration_ms: Int,
+  duration duration: Duration,
   error error: TestFailure,
   source source: Option(String),
   use_color use_color: Bool,
 ) -> String {
-  let header = format_header(index, module, name, duration_ms, use_color)
+  let header = format_header(index, module, name, duration, use_color)
   let location = format_location(error.file, error.line, use_color)
 
   let snippet = format_snippet(source, use_color)
@@ -105,7 +106,7 @@ fn format_header(
   index: Int,
   module: String,
   name: String,
-  duration_ms: Int,
+  duration: Duration,
   use_color: Bool,
 ) -> String {
   let text =
@@ -115,7 +116,7 @@ fn format_header(
     <> "."
     <> name
     <> " ("
-    <> utils.format_duration_ms(duration_ms)
+    <> utils.format_duration(duration)
     <> ")"
   utils.maybe_color(text, use_color, utils.red)
 }

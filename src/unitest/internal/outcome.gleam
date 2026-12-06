@@ -6,6 +6,7 @@ import gleam/list
 import gleam/option
 import gleam/result
 import gleam/string
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/test_failure
 
@@ -16,7 +17,7 @@ pub type Outcome {
 }
 
 pub type TestResult {
-  TestResult(item: discovery.Test, outcome: Outcome, duration_ms: Int)
+  TestResult(item: discovery.Test, outcome: Outcome, duration: Duration)
 }
 
 fn unlocated_failure(

@@ -1,5 +1,6 @@
 import gleam/int
 import gleam/list
+import gleam/time/duration.{type Duration}
 import unitest
 import unitest/internal/discovery
 import unitest/internal/outcome
@@ -39,7 +40,7 @@ fn run_plan_sync(
   check_results: Bool,
   timeout_ms: Int,
   on_result: fn(outcome.TestResult) -> Nil,
-  callback: fn(List(outcome.TestResult), Int) -> a,
+  callback: fn(List(outcome.TestResult), Duration) -> a,
 ) -> a
 
 type Collector
@@ -83,9 +84,9 @@ pub fn real_sequential_run_continues_after_timeout_test() {
       run_item,
     )
 
-  use results, runtime_ms <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
 
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(results) == 5
   assert list.count(results, fn(r) { r.outcome == outcome.Passed }) == 4
   assert list.count(results, fn(r) { r.outcome != outcome.Passed }) == 1
@@ -108,7 +109,7 @@ pub fn interleaved_skips_preserve_plan_order_at_one_worker_test() {
   let plan = [pool.Run(a), pool.Skip(b), pool.Run(c)]
   let collector = new_collector()
 
-  use results, _runtime_ms <- run_plan_sync(plan, 1, False, 1000, fn(result) {
+  use results, _runtime <- run_plan_sync(plan, 1, False, 1000, fn(result) {
     record_item(collector, result)
   })
 
@@ -162,6 +163,6 @@ pub fn many_skips_does_not_overflow_test() {
   use results, _ <- run_plan_sync(plan, 1, False, 1000, fn(_) { Nil })
   assert list.length(results) == 5000
   assert list.all(results, fn(r) {
-    r.outcome == outcome.Skipped && r.duration_ms == 0
+    r.outcome == outcome.Skipped && r.duration == duration.milliseconds(0)
   })
 }

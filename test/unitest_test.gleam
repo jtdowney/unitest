@@ -3,6 +3,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option}
 import gleam/string
+import gleam/time/duration
 import simplifile
 import temporary
 import unitest
@@ -33,7 +34,11 @@ fn make_result(
   outcome: Outcome,
   duration_ms: Int,
 ) -> outcome.TestResult {
-  outcome.TestResult(item:, outcome:, duration_ms:)
+  outcome.TestResult(
+    item:,
+    outcome:,
+    duration: duration.milliseconds(duration_ms),
+  )
 }
 
 fn generic_failure(message: String) -> TestFailure {
@@ -105,7 +110,7 @@ pub fn exit_code_one_when_failures_test() {
       failures: [],
       slowest: [],
       seed: 1,
-      runtime_ms: 100,
+      runtime: duration.milliseconds(100),
     )
   assert unitest.exit_code(report) == 1
 }
@@ -119,7 +124,7 @@ pub fn exit_code_zero_when_no_failures_test() {
       failures: [],
       slowest: [],
       seed: 1,
-      runtime_ms: 100,
+      runtime: duration.milliseconds(100),
     )
   assert unitest.exit_code(report) == 0
 }
@@ -551,7 +556,7 @@ pub fn render_summary_with_slowest_excludes_skipped_and_caps_header_count_test()
       failures: [],
       slowest:,
       seed: 7,
-      runtime_ms: 450,
+      runtime: duration.milliseconds(450),
     )
   unitest.render_summary(report, False)
   |> birdie.snap(
@@ -570,7 +575,7 @@ pub fn render_summary_with_single_slowest_uses_singular_header_test() {
       failures: [],
       slowest:,
       seed: 7,
-      runtime_ms: 42,
+      runtime: duration.milliseconds(42),
     )
   unitest.render_summary(report, False)
   |> birdie.snap("render_summary with single slowest uses singular header")
@@ -671,7 +676,7 @@ pub fn summarize_results_counts_outcomes_and_populates_metadata_test() {
     unitest.summarize_results(
       results,
       seed: 42,
-      runtime_ms: 150,
+      runtime: duration.milliseconds(150),
       slowest: option.Some(2),
     )
 
@@ -679,7 +684,7 @@ pub fn summarize_results_counts_outcomes_and_populates_metadata_test() {
   assert report.failed == 1
   assert report.skipped == 1
   assert report.seed == 42
-  assert report.runtime_ms == 150
+  assert report.runtime == duration.milliseconds(150)
   assert list.map(report.slowest, fn(r) { r.item.name }) == ["d_test", "b_test"]
 }
 
@@ -710,19 +715,19 @@ pub fn summarize_results_preserves_failure_order_test() {
     unitest.summarize_results(
       results,
       seed: 7,
-      runtime_ms: 20,
+      runtime: duration.milliseconds(20),
       slowest: option.None,
     )
 
   let assert [f1, f2] = report.failures
   assert f1.item == t1
   assert f1.error.message == "first"
-  assert f1.duration_ms == 5
+  assert f1.duration == duration.milliseconds(5)
   assert f2.item == t2
   assert f2.error.message == "exact"
   assert f2.error.file == "test/exact.gleam"
   assert f2.error.line == 77
-  assert f2.duration_ms == 8
+  assert f2.duration == duration.milliseconds(8)
 }
 
 pub fn summarize_results_handles_many_skips_without_overflow_test() {
@@ -742,7 +747,7 @@ pub fn summarize_results_handles_many_skips_without_overflow_test() {
     unitest.summarize_results(
       results,
       seed: 1,
-      runtime_ms: 2,
+      runtime: duration.milliseconds(2),
       slowest: option.Some(3),
     )
 
@@ -1206,7 +1211,7 @@ pub fn render_summary_multiple_failures_with_skipped_test() {
         line: 12,
         kind: test_failure.Generic,
       ),
-      duration_ms: 5,
+      duration: duration.milliseconds(5),
     )
   let second_failure =
     unitest.FailureRecord(
@@ -1217,7 +1222,7 @@ pub fn render_summary_multiple_failures_with_skipped_test() {
         line: 30,
         kind: test_failure.Timeout(timeout_ms: 1000),
       ),
-      duration_ms: 1000,
+      duration: duration.milliseconds(1000),
     )
   let report =
     unitest.Report(
@@ -1227,7 +1232,7 @@ pub fn render_summary_multiple_failures_with_skipped_test() {
       failures: [first_failure, second_failure],
       slowest: [],
       seed: 99,
-      runtime_ms: 250,
+      runtime: duration.milliseconds(250),
     )
   unitest.render_summary(report, False)
   |> birdie.snap("render_summary with multiple failures and skipped")
@@ -1242,7 +1247,7 @@ pub fn render_summary_no_failures_test() {
       failures: [],
       slowest: [],
       seed: 12_345,
-      runtime_ms: 100,
+      runtime: duration.milliseconds(100),
     )
   unitest.render_summary(report, False)
   |> birdie.snap("render_summary with no failures")
@@ -1258,7 +1263,7 @@ pub fn render_summary_one_failure_test() {
         line: 12,
         kind: test_failure.Generic,
       ),
-      duration_ms: 5,
+      duration: duration.milliseconds(5),
     )
   let report =
     unitest.Report(
@@ -1268,7 +1273,7 @@ pub fn render_summary_one_failure_test() {
       failures: [failure],
       slowest: [],
       seed: 42,
-      runtime_ms: 100,
+      runtime: duration.milliseconds(100),
     )
   unitest.render_summary(report, False)
   |> birdie.snap("render_summary with one failure")

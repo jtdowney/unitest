@@ -1,6 +1,7 @@
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option
+import gleam/time/duration
 import unitest/internal/discovery
 import unitest/internal/json_report
 import unitest/internal/outcome
@@ -87,7 +88,8 @@ fn make_failure(
 }
 
 pub fn encode_empty_results_test() {
-  let encoded = json_report.encode([], seed: 42, runtime_ms: 0)
+  let encoded =
+    json_report.encode([], seed: 42, runtime: duration.milliseconds(0))
   assert json.parse(encoded, report_decoder())
     == Ok(DecodedReport(seed: 42, runtime_ms: 0, tests: []))
 }
@@ -97,16 +99,21 @@ pub fn encode_passed_and_skipped_omit_failure_fields_test() {
     outcome.TestResult(
       item: make_test("greeting_test", "greets_by_name_test"),
       outcome: outcome.Passed,
-      duration_ms: 3,
+      duration: duration.milliseconds(3),
     ),
     outcome.TestResult(
       item: make_test("greeting_test", "skipped_test"),
       outcome: outcome.Skipped,
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
   ]
 
-  let encoded = json_report.encode(results, seed: 1_031_209_913, runtime_ms: 7)
+  let encoded =
+    json_report.encode(
+      results,
+      seed: 1_031_209_913,
+      runtime: duration.milliseconds(7),
+    )
   assert json.parse(encoded, report_decoder())
     == Ok(
       DecodedReport(seed: 1_031_209_913, runtime_ms: 7, tests: [
@@ -148,7 +155,7 @@ pub fn encode_all_failure_kinds_test() {
           kind: test_failure.OtherExpression,
         ),
       ),
-      duration_ms: 1,
+      duration: duration.milliseconds(1),
     ),
     outcome.TestResult(
       item: make_test("a_test", "let_assert_test"),
@@ -158,12 +165,12 @@ pub fn encode_all_failure_kinds_test() {
         20,
         test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
       ),
-      duration_ms: 2,
+      duration: duration.milliseconds(2),
     ),
     outcome.TestResult(
       item: make_test("a_test", "panic_test"),
       outcome: make_failure("boom", "test/a_test.gleam", 30, test_failure.Panic),
-      duration_ms: 3,
+      duration: duration.milliseconds(3),
     ),
     outcome.TestResult(
       item: make_test("a_test", "todo_test"),
@@ -173,7 +180,7 @@ pub fn encode_all_failure_kinds_test() {
         40,
         test_failure.Todo,
       ),
-      duration_ms: 4,
+      duration: duration.milliseconds(4),
     ),
     outcome.TestResult(
       item: make_test("a_test", "timeout_test"),
@@ -183,7 +190,7 @@ pub fn encode_all_failure_kinds_test() {
         50,
         test_failure.Timeout(timeout_ms: 500),
       ),
-      duration_ms: 500,
+      duration: duration.milliseconds(500),
     ),
     outcome.TestResult(
       item: make_test("a_test", "crashed_test"),
@@ -201,7 +208,7 @@ pub fn encode_all_failure_kinds_test() {
           ),
         ]),
       ),
-      duration_ms: 5,
+      duration: duration.milliseconds(5),
     ),
     outcome.TestResult(
       item: make_test("a_test", "undef_test"),
@@ -211,7 +218,7 @@ pub fn encode_all_failure_kinds_test() {
         70,
         test_failure.Undef(module: "foo", function: "bar", arity: 1),
       ),
-      duration_ms: 6,
+      duration: duration.milliseconds(6),
     ),
     outcome.TestResult(
       item: make_test("a_test", "generic_test"),
@@ -221,11 +228,12 @@ pub fn encode_all_failure_kinds_test() {
         80,
         test_failure.Generic,
       ),
-      duration_ms: 7,
+      duration: duration.milliseconds(7),
     ),
   ]
 
-  let encoded = json_report.encode(results, seed: 99, runtime_ms: 528)
+  let encoded =
+    json_report.encode(results, seed: 99, runtime: duration.milliseconds(528))
   assert json.parse(encoded, report_decoder())
     == Ok(
       DecodedReport(seed: 99, runtime_ms: 528, tests: [
@@ -339,21 +347,22 @@ pub fn encode_sorts_by_module_then_function_test() {
     outcome.TestResult(
       item: make_test("wobble_test", "a_test"),
       outcome: outcome.Passed,
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
     outcome.TestResult(
       item: make_test("wibble_test", "b_test"),
       outcome: outcome.Passed,
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
     outcome.TestResult(
       item: make_test("wibble_test", "a_test"),
       outcome: outcome.Passed,
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
   ]
 
-  let encoded = json_report.encode(results, seed: 1, runtime_ms: 0)
+  let encoded =
+    json_report.encode(results, seed: 1, runtime: duration.milliseconds(0))
   assert json.parse(encoded, names_and_details_decoder())
     == Ok([
       #("wibble_test", "a_test", option.None),
@@ -380,7 +389,7 @@ pub fn encode_includes_failure_details_test() {
           ),
         ),
       ),
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
     outcome.TestResult(
       item: make_test("wibble_test", "let_assert_test"),
@@ -390,7 +399,7 @@ pub fn encode_includes_failure_details_test() {
         20,
         test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
       ),
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
     outcome.TestResult(
       item: make_test("wibble_test", "panic_test"),
@@ -400,11 +409,12 @@ pub fn encode_includes_failure_details_test() {
         30,
         test_failure.Panic,
       ),
-      duration_ms: 0,
+      duration: duration.milliseconds(0),
     ),
   ]
 
-  let encoded = json_report.encode(results, seed: 1, runtime_ms: 0)
+  let encoded =
+    json_report.encode(results, seed: 1, runtime: duration.milliseconds(0))
   assert json.parse(encoded, names_and_details_decoder())
     == Ok([
       #(

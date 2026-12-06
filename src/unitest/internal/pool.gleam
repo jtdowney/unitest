@@ -3,6 +3,7 @@ import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option}
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/test_failure
@@ -26,7 +27,7 @@ pub type Action {
     timeout_ms: Int,
   )
   KillWorker(worker_id: Int)
-  Finish(results: List(outcome.TestResult), runtime_ms: Int)
+  Finish(results: List(outcome.TestResult), runtime: Duration)
 }
 
 type BusyEntry {
@@ -92,7 +93,7 @@ pub fn for_each_action(
   spawn: fn(Int) -> Nil,
   run: fn(Int, Int, String, String, Bool, Int) -> Nil,
   kill: fn(Int) -> Nil,
-  finish: fn(List(outcome.TestResult), Int) -> Nil,
+  finish: fn(List(outcome.TestResult), Duration) -> Nil,
 ) -> Nil {
   list.each(actions, fn(action) {
     case action {
@@ -101,7 +102,7 @@ pub fn for_each_action(
       RunTest(worker_id, call_id, module, name, check_results, timeout_ms) ->
         run(worker_id, call_id, module, name, check_results, timeout_ms)
       KillWorker(worker_id) -> kill(worker_id)
-      Finish(results, runtime_ms) -> finish(results, runtime_ms)
+      Finish(results, runtime) -> finish(results, runtime)
     }
   })
 }
@@ -267,7 +268,7 @@ fn complete_busy(
     outcome.TestResult(
       item: entry.item,
       outcome: test_outcome,
-      duration_ms: int.max(0, now_ms - entry.start_ms),
+      duration: duration.milliseconds(int.max(0, now_ms - entry.start_ms)),
     )
   let next =
     State(..state, busy: dict.delete(state.busy, worker_id), results_rev: [
@@ -328,7 +329,7 @@ fn drain_remaining(
         outcome.TestResult(
           item: test_,
           outcome: outcome.generic_failure(error_message),
-          duration_ms: 0,
+          duration: duration.milliseconds(0),
         )
     }
     #(State(..cur, results_rev: [tr, ..cur.results_rev]), [
@@ -339,7 +340,11 @@ fn drain_remaining(
 }
 
 fn skipped_result(test_: discovery.Test) -> outcome.TestResult {
-  outcome.TestResult(item: test_, outcome: outcome.Skipped, duration_ms: 0)
+  outcome.TestResult(
+    item: test_,
+    outcome: outcome.Skipped,
+    duration: duration.milliseconds(0),
+  )
 }
 
 fn pump(
@@ -432,10 +437,9 @@ fn finish_pool(
       [KillWorker(id), ..acc]
     })
   let finished_state = State(..state, idle: [], spawning: [], finished: True)
-  let final_action =
-    Finish(
-      results: list.reverse(state.results_rev),
-      runtime_ms: int.max(0, now_ms - state.start_ms),
-    )
+  let runtime =
+    int.max(0, now_ms - state.start_ms)
+    |> duration.milliseconds
+  let final_action = Finish(results: list.reverse(state.results_rev), runtime:)
   #(finished_state, list.reverse([final_action, ..actions_rev]))
 }

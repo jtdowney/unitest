@@ -1,5 +1,6 @@
 import gleam/json.{type Json}
 import gleam/list
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome
 import unitest/internal/test_failure
@@ -7,11 +8,11 @@ import unitest/internal/test_failure
 pub fn encode(
   results: List(outcome.TestResult),
   seed seed: Int,
-  runtime_ms runtime_ms: Int,
+  runtime runtime: Duration,
 ) -> String {
   json.object([
     #("seed", json.int(seed)),
-    #("runtime_ms", json.int(runtime_ms)),
+    #("runtime_ms", json.int(duration.to_milliseconds(runtime))),
     #(
       "tests",
       json.array(
@@ -27,7 +28,7 @@ fn encode_test_result(result: outcome.TestResult) -> Json {
   let base = [
     #("module", json.string(result.item.module)),
     #("function", json.string(result.item.name)),
-    #("duration_ms", json.int(result.duration_ms)),
+    #("duration_ms", json.int(duration.to_milliseconds(result.duration))),
   ]
 
   let extra = case result.outcome {

@@ -16,7 +16,7 @@ import gleam/option.{type Option}
 import gleam/order
 import gleam/result
 import gleam/string
-import gleam/time/duration
+import gleam/time/duration.{type Duration}
 import prng/random
 import simplifile
 import unitest/internal/discovery
@@ -39,7 +39,7 @@ pub opaque type Options {
     ignored_tags: List(String),
     check_results: Bool,
     workers: Workers,
-    timeout: duration.Duration,
+    timeout: Duration,
   )
 }
 
@@ -145,7 +145,7 @@ pub fn tags(_tags: List(String), next: fn() -> a) -> a {
 /// Set the per-test timeout (default 60 seconds). Tests that run past the
 /// limit fail with a timeout error instead of hanging; a zero or negative
 /// duration disables the timeout.
-pub fn timeout(options: Options, timeout: duration.Duration) -> Options {
+pub fn timeout(options: Options, timeout: Duration) -> Options {
   Options(..options, timeout:)
 }
 
@@ -401,7 +401,7 @@ pub fn resolve_cli_action(args: List(String)) -> CliAction {
 
 @internal
 pub type FailureRecord {
-  FailureRecord(item: discovery.Test, error: TestFailure, duration_ms: Int)
+  FailureRecord(item: discovery.Test, error: TestFailure, duration: Duration)
 }
 
 @internal
@@ -413,7 +413,7 @@ pub type Report {
     failures: List(FailureRecord),
     slowest: List(outcome.TestResult),
     seed: Int,
-    runtime_ms: Int,
+    runtime: Duration,
   )
 }
 
@@ -447,7 +447,7 @@ fn backfill_location(error: TestFailure, test_: discovery.Test) -> TestFailure {
 pub fn summarize_results(
   results: List(outcome.TestResult),
   seed seed: Int,
-  runtime_ms runtime_ms: Int,
+  runtime runtime: Duration,
   slowest slowest: Option(Int),
 ) -> Report {
   let #(passed, failed, skipped, failures_rev) =
@@ -457,8 +457,7 @@ pub fn summarize_results(
         outcome.Passed -> #(p + 1, f, s, fails)
         outcome.Skipped -> #(p, f, s + 1, fails)
         outcome.Failed(error) -> {
-          let record =
-            FailureRecord(item: r.item, error:, duration_ms: r.duration_ms)
+          let record = FailureRecord(item: r.item, error:, duration: r.duration)
           #(p, f + 1, s, [record, ..fails])
         }
       }
@@ -470,7 +469,7 @@ pub fn summarize_results(
     failures: list.reverse(failures_rev),
     slowest: select_slowest(results, slowest),
     seed:,
-    runtime_ms:,
+    runtime:,
   )
 }
 
@@ -481,7 +480,7 @@ pub fn execute_plan(
   check_results: Bool,
   timeout_ms: Int,
   on_result: fn(outcome.TestResult) -> Nil,
-  on_done: fn(List(outcome.TestResult), Int) -> Nil,
+  on_done: fn(List(outcome.TestResult), Duration) -> Nil,
 ) -> Nil {
   ffi_execute_pool(
     plan,
@@ -489,8 +488,8 @@ pub fn execute_plan(
     check_results,
     timeout_ms,
     fn(result) { on_result(ensure_location(result)) },
-    fn(results, runtime_ms) {
-      on_done(list.map(results, ensure_location), runtime_ms)
+    fn(results, runtime) {
+      on_done(list.map(results, ensure_location), runtime)
     },
   )
 }
@@ -526,13 +525,13 @@ pub fn format_trace_line(
   case result.outcome {
     outcome.Skipped -> label <> "  " <> name
     outcome.Passed | outcome.Failed(_) -> {
-      let duration =
+      let formatted_duration =
         utils.maybe_color(
-          "(" <> utils.format_duration_ms(result.duration_ms) <> ")",
+          "(" <> utils.format_duration(result.duration) <> ")",
           use_color,
           utils.dim,
         )
-      label <> "  " <> name <> " " <> duration
+      label <> "  " <> name <> " " <> formatted_duration
     }
   }
 }
@@ -556,7 +555,7 @@ fn compare_slowest(
   a: outcome.TestResult,
   b: outcome.TestResult,
 ) -> order.Order {
-  int.compare(b.duration_ms, a.duration_ms)
+  duration.compare(b.duration, a.duration)
   |> order.lazy_break_tie(fn() { string.compare(a.item.module, b.item.module) })
   |> order.lazy_break_tie(fn() { string.compare(a.item.name, b.item.name) })
 }
@@ -656,7 +655,7 @@ pub fn render_summary(report: Report, use_color: Bool) -> String {
   let status_line = format_status(report.passed, report.failed, use_color)
   let skipped_line = format_skipped(report.skipped, use_color)
   let seed_line = "Seed: " <> int.to_string(report.seed)
-  let time_line = "Finished in " <> utils.format_duration_ms(report.runtime_ms)
+  let time_line = "Finished in " <> utils.format_duration(report.runtime)
 
   let failure_details = case report.failures {
     [] -> ""
@@ -681,10 +680,7 @@ fn render_slowest(slowest: List(outcome.TestResult)) -> String {
   }
   let entries =
     list.map(slowest, fn(r) {
-      #(
-        utils.format_duration_ms(r.duration_ms),
-        r.item.module <> "." <> r.item.name,
-      )
+      #(utils.format_duration(r.duration), r.item.module <> "." <> r.item.name)
     })
   let max_width =
     list.fold(entries, 0, fn(acc, entry) {
@@ -742,7 +738,7 @@ fn render_failures(failures: List(FailureRecord), use_color: Bool) -> String {
       index: index + 1,
       module: failure.item.module,
       name: failure.item.name,
-      duration_ms: failure.duration_ms,
+      duration: failure.duration,
       error: failure.error,
       source:,
       use_color:,
@@ -824,7 +820,7 @@ fn run_discovered(
   let unfiltered = cli_opts.filter == Filter(AllLocations, option.None)
   use <- bool.lazy_guard(when: unfiltered && list.is_empty(tests), return: fn() {
     io.println_error("Warning: no tests found in test/")
-    halt(write_reports(cli_opts, [], chosen_seed, 0, 0))
+    halt(write_reports(cli_opts, [], chosen_seed, duration.milliseconds(0), 0))
   })
 
   let sorted = list.sort(tests, discovery.compare)
@@ -854,12 +850,12 @@ fn run_discovered(
         }
       }
 
-      let on_done = fn(results: List(outcome.TestResult), runtime_ms: Int) {
+      let on_done = fn(results: List(outcome.TestResult), runtime: Duration) {
         let report =
           summarize_results(
             results,
             seed: chosen_seed,
-            runtime_ms:,
+            runtime:,
             slowest: cli_opts.slowest,
           )
         let summary = render_summary(report, use_color)
@@ -873,7 +869,7 @@ fn run_discovered(
             cli_opts,
             results,
             chosen_seed,
-            runtime_ms,
+            runtime,
             exit_code(report),
           )
         halt(code)
@@ -906,13 +902,13 @@ fn write_reports(
   cli_opts: CliOptions,
   results: List(outcome.TestResult),
   seed: Int,
-  runtime_ms: Int,
+  runtime: Duration,
   base_exit: Int,
 ) -> Int {
   case cli_opts.json_report {
     option.None -> base_exit
     option.Some(path) -> {
-      let encoded = json_report.encode(results, seed:, runtime_ms:)
+      let encoded = json_report.encode(results, seed:, runtime:)
       case write_json_report(path, encoded) {
         Ok(Nil) -> base_exit
         Error(message) -> {
@@ -1000,7 +996,7 @@ fn ffi_execute_pool(
   check_results: Bool,
   timeout_ms: Int,
   on_result: fn(outcome.TestResult) -> Nil,
-  on_done: fn(List(outcome.TestResult), Int) -> Nil,
+  on_done: fn(List(outcome.TestResult), Duration) -> Nil,
 ) -> Nil
 
 @external(erlang, "erlang", "halt")

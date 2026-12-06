@@ -1,5 +1,6 @@
 import gleam/list
 import gleam/string
+import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome
 import unitest/internal/pool
@@ -113,7 +114,7 @@ fn run_plan_sync(
   check_results: Bool,
   timeout_ms: Int,
   on_result: fn(outcome.TestResult) -> Nil,
-  callback: fn(List(outcome.TestResult), Int) -> a,
+  callback: fn(List(outcome.TestResult), Duration) -> a,
 ) -> a
 
 type Collector
@@ -146,11 +147,13 @@ pub fn real_pool_produces_valid_durations_test() {
     pool.Run(fixture("pool_fixture_pass_two")),
   ]
 
-  use results, runtime_ms <- run_plan_sync(plan, 2, False, 0, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(plan, 2, False, 0, fn(_) { Nil })
 
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(results) == 2
-  assert list.all(results, fn(result) { result.duration_ms >= 0 })
+  assert list.all(results, fn(result) {
+    duration.to_milliseconds(result.duration) >= 0
+  })
 }
 
 pub fn real_pool_keeps_running_in_workers_after_crashes_test() {
@@ -244,16 +247,16 @@ pub fn all_skipped_plan_completes_without_workers_test() {
   ]
   let collector = new_collector()
 
-  use results, runtime_ms <- run_plan_sync(plan, 2, False, 1000, fn(result) {
+  use results, runtime <- run_plan_sync(plan, 2, False, 1000, fn(result) {
     record_item(collector, result)
   })
 
   let emitted = collected_items(collector)
-  assert runtime_ms >= 0
+  assert duration.to_milliseconds(runtime) >= 0
   assert list.length(emitted) == 2
   assert list.length(results) == 2
   assert list.all(results, fn(r) {
-    r.outcome == outcome.Skipped && r.duration_ms == 0
+    r.outcome == outcome.Skipped && r.duration == duration.milliseconds(0)
   })
   assert emitted == results
 }
@@ -320,9 +323,9 @@ pub fn late_linked_crash_does_not_fail_next_test_test() {
 pub fn blocking_sync_call_finishes_pool_without_waiting_for_syscall_test() {
   let plan = [pool.Run(fixture("pool_fixture_blocking_sync_sleep"))]
 
-  use results, runtime_ms <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
+  use results, runtime <- run_plan_sync(plan, 1, False, 100, fn(_) { Nil })
 
-  assert runtime_ms < 600
+  assert duration.to_milliseconds(runtime) < 600
   let assert [r] = results
   let assert outcome.Failed(failure) = r.outcome
   assert failure.kind == test_failure.Timeout(100)

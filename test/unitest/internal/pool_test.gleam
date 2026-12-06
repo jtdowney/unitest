@@ -1,6 +1,7 @@
 import gleam/int
 import gleam/list
 import gleam/option
+import gleam/time/duration
 import unitest/internal/discovery
 import unitest/internal/outcome
 import unitest/internal/pool
@@ -22,13 +23,13 @@ pub fn init_all_skipped_finishes_without_spawning_test() {
   let #(_state, actions) =
     pool.init([pool.Skip(t1), pool.Skip(t2)], 2, False, 1000, 10)
 
-  let r1 = outcome.TestResult(t1, outcome.Skipped, 0)
-  let r2 = outcome.TestResult(t2, outcome.Skipped, 0)
+  let r1 = outcome.TestResult(t1, outcome.Skipped, duration.milliseconds(0))
+  let r2 = outcome.TestResult(t2, outcome.Skipped, duration.milliseconds(0))
   assert actions
     == [
       pool.EmitResult(r1),
       pool.EmitResult(r2),
-      pool.Finish(results: [r1, r2], runtime_ms: 0),
+      pool.Finish(results: [r1, r2], runtime: duration.milliseconds(0)),
     ]
 }
 
@@ -45,8 +46,8 @@ pub fn interleaved_skips_preserve_order_at_one_worker_test() {
   assert a1 == [pool.RunTest(0, 0, "my_mod", "a_test", False, 1000)]
 
   let #(s2, a2) = pool.on_test_finished(s1, 0, 0, outcome.Passed, 120, 120)
-  let r_a = outcome.TestResult(a, outcome.Passed, 15)
-  let r_b = outcome.TestResult(b, outcome.Skipped, 0)
+  let r_a = outcome.TestResult(a, outcome.Passed, duration.milliseconds(15))
+  let r_b = outcome.TestResult(b, outcome.Skipped, duration.milliseconds(0))
   assert a2
     == [
       pool.EmitResult(r_a),
@@ -55,12 +56,12 @@ pub fn interleaved_skips_preserve_order_at_one_worker_test() {
     ]
 
   let #(_s3, a3) = pool.on_test_finished(s2, 0, 1, outcome.Passed, 130, 130)
-  let r_c = outcome.TestResult(c, outcome.Passed, 10)
+  let r_c = outcome.TestResult(c, outcome.Passed, duration.milliseconds(10))
   assert a3
     == [
       pool.EmitResult(r_c),
       pool.KillWorker(0),
-      pool.Finish(results: [r_a, r_b, r_c], runtime_ms: 30),
+      pool.Finish(results: [r_a, r_b, r_c], runtime: duration.milliseconds(30)),
     ]
 }
 
@@ -76,9 +77,9 @@ pub fn many_skips_do_not_overflow_test() {
     == Ok(pool.Finish(
       results: list.map(jobs, fn(job) {
         let assert pool.Skip(t) = job
-        outcome.TestResult(t, outcome.Skipped, 0)
+        outcome.TestResult(t, outcome.Skipped, duration.milliseconds(0))
       }),
-      runtime_ms: 0,
+      runtime: duration.milliseconds(0),
     ))
 }
 
@@ -101,7 +102,8 @@ pub fn stale_test_finished_and_timed_out_are_ignored_test() {
 
   // Timeout fires on worker 0 / call 0, kills worker 0, spawns worker 1
   let #(s2, a2) = pool.on_worker_timed_out(s1d, 0, 0, 70)
-  let r1 = outcome.TestResult(t1, outcome.timeout(60), 60)
+  let r1 =
+    outcome.TestResult(t1, outcome.timeout(60), duration.milliseconds(60))
   assert a2 == [pool.KillWorker(0), pool.EmitResult(r1), pool.SpawnWorker(1)]
 
   // Late result from dead worker 0 is ignored
@@ -112,12 +114,12 @@ pub fn stale_test_finished_and_timed_out_are_ignored_test() {
   assert a3 == [pool.RunTest(1, 1, "my_mod", "b_test", False, 60)]
 
   let #(_s4, a4) = pool.on_test_finished(s3, 1, 1, outcome.Passed, 95, 95)
-  let r2 = outcome.TestResult(t2, outcome.Passed, 15)
+  let r2 = outcome.TestResult(t2, outcome.Passed, duration.milliseconds(15))
   assert a4
     == [
       pool.EmitResult(r2),
       pool.KillWorker(1),
-      pool.Finish(results: [r1, r2], runtime_ms: 95),
+      pool.Finish(results: [r1, r2], runtime: duration.milliseconds(95)),
     ]
 }
 
@@ -137,17 +139,18 @@ pub fn timeout_tick_and_next_timeout_ms_handle_multiple_workers_test() {
 
   // Tick at 115 expires worker 0 (started at 10) but not worker 1 (started at 30)
   let #(s3, a3) = pool.on_timeout_tick(s2, 115)
-  let r1 = outcome.TestResult(t1, outcome.timeout(100), 105)
+  let r1 =
+    outcome.TestResult(t1, outcome.timeout(100), duration.milliseconds(105))
   assert a3 == [pool.KillWorker(0), pool.EmitResult(r1)]
   assert pool.next_timeout_ms(s3, 115) == option.Some(15)
 
   let #(_s4, a4) = pool.on_test_finished(s3, 1, 1, outcome.Passed, 120, 120)
-  let r2 = outcome.TestResult(t2, outcome.Passed, 90)
+  let r2 = outcome.TestResult(t2, outcome.Passed, duration.milliseconds(90))
   assert a4
     == [
       pool.EmitResult(r2),
       pool.KillWorker(1),
-      pool.Finish(results: [r1, r2], runtime_ms: 120),
+      pool.Finish(results: [r1, r2], runtime: duration.milliseconds(120)),
     ]
 }
 
@@ -169,17 +172,22 @@ pub fn busy_crash_emits_crashed_and_spawns_replacement_test() {
       3,
     )
   let #(s2, a2) = pool.on_worker_exited(s1, 0, "boom", [frame], 25)
-  let r1 = outcome.TestResult(t1, outcome.crashed("boom", [frame]), 15)
+  let r1 =
+    outcome.TestResult(
+      t1,
+      outcome.crashed("boom", [frame]),
+      duration.milliseconds(15),
+    )
   assert a2 == [pool.EmitResult(r1), pool.SpawnWorker(1)]
 
   let #(s3, _) = pool.on_worker_ready(s2, 1, 30)
   let #(_s4, a4) = pool.on_test_finished(s3, 1, 1, outcome.Passed, 40, 40)
-  let r2 = outcome.TestResult(t2, outcome.Passed, 10)
+  let r2 = outcome.TestResult(t2, outcome.Passed, duration.milliseconds(10))
   assert a4
     == [
       pool.EmitResult(r2),
       pool.KillWorker(1),
-      pool.Finish(results: [r1, r2], runtime_ms: 40),
+      pool.Finish(results: [r1, r2], runtime: duration.milliseconds(40)),
     ]
 }
 
@@ -200,15 +208,15 @@ pub fn three_spawn_failures_drain_remaining_jobs_as_errors_test() {
 
   let #(_s3, a3) = pool.on_worker_exited(s2, 2, "crash3", [], 30)
   let err = outcome.generic_failure("Worker pool could not continue: crash3")
-  let r1 = outcome.TestResult(t1, err, 0)
-  let r2 = outcome.TestResult(t2, outcome.Skipped, 0)
-  let r3 = outcome.TestResult(t3, err, 0)
+  let r1 = outcome.TestResult(t1, err, duration.milliseconds(0))
+  let r2 = outcome.TestResult(t2, outcome.Skipped, duration.milliseconds(0))
+  let r3 = outcome.TestResult(t3, err, duration.milliseconds(0))
   assert a3
     == [
       pool.EmitResult(r1),
       pool.EmitResult(r2),
       pool.EmitResult(r3),
-      pool.Finish(results: [r1, r2, r3], runtime_ms: 30),
+      pool.Finish(results: [r1, r2, r3], runtime: duration.milliseconds(30)),
     ]
 }
 
@@ -222,12 +230,12 @@ pub fn on_test_started_resets_duration_start_ms_test() {
   let s2 = pool.on_test_started(s1c, 0, 0, 80)
 
   let #(_s3, actions) = pool.on_test_finished(s2, 0, 0, outcome.Passed, 85, 85)
-  let r1 = outcome.TestResult(t1, outcome.Passed, 5)
+  let r1 = outcome.TestResult(t1, outcome.Passed, duration.milliseconds(5))
   assert actions
     == [
       pool.EmitResult(r1),
       pool.KillWorker(0),
-      pool.Finish(results: [r1], runtime_ms: 85),
+      pool.Finish(results: [r1], runtime: duration.milliseconds(85)),
     ]
 }
 
@@ -237,11 +245,11 @@ pub fn on_test_finished_uses_completed_at_for_duration_and_now_for_runtime_test(
   let #(s1, _) = pool.on_worker_ready(s0, 0, 20)
 
   let #(_s2, actions) = pool.on_test_finished(s1, 0, 0, outcome.Passed, 55, 210)
-  let r1 = outcome.TestResult(t1, outcome.Passed, 35)
+  let r1 = outcome.TestResult(t1, outcome.Passed, duration.milliseconds(35))
   assert actions
     == [
       pool.EmitResult(r1),
       pool.KillWorker(0),
-      pool.Finish(results: [r1], runtime_ms: 200),
+      pool.Finish(results: [r1], runtime: duration.milliseconds(200)),
     ]
 }
