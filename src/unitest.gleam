@@ -434,24 +434,20 @@ pub type Report {
 @internal
 pub fn ensure_location(result: outcome.TestResult) -> outcome.TestResult {
   case result.outcome {
-    outcome.Failed(error) ->
+    outcome.Failed(test_failure.TestFailure(location: option.None, ..) as error) ->
       outcome.TestResult(
         ..result,
-        outcome: outcome.Failed(backfill_location(error, result.item)),
+        outcome: outcome.Failed(
+          test_failure.TestFailure(
+            ..error,
+            location: test_failure.location(
+              result.item.file_path,
+              result.item.line_span.start_line,
+            ),
+          ),
+        ),
       )
-    outcome.Passed | outcome.Skipped -> result
-  }
-}
-
-fn backfill_location(error: TestFailure, test_: discovery.Test) -> TestFailure {
-  case error.file, error.line {
-    "", _ | _, 0 ->
-      test_failure.TestFailure(
-        ..error,
-        file: test_.file_path,
-        line: test_.line_span.start_line,
-      )
-    _, _ -> error
+    outcome.Failed(_) | outcome.Passed | outcome.Skipped -> result
   }
 }
 
@@ -735,17 +731,15 @@ fn format_skipped(skipped: Int, use_color: Bool) -> String {
 fn render_failures(failures: List(FailureRecord), use_color: Bool) -> String {
   failures
   |> list.index_map(fn(failure, index) {
-    let source = case failure.error.kind {
-      test_failure.Assert(start:, end:, ..)
-      | test_failure.LetAssert(start:, end:, ..) ->
-        test_failure.extract_snippet(failure.error.file, start, end)
+    let source = case failure.error.location, failure.error.kind {
+      option.Some(test_failure.SourceLocation(file:, ..)),
+        test_failure.Assert(span: option.Some(span), ..)
+      | option.Some(test_failure.SourceLocation(file:, ..)),
+        test_failure.LetAssert(span: option.Some(span), ..)
+      ->
+        test_failure.extract_snippet(file, span)
         |> option.from_result
-      test_failure.Panic
-      | test_failure.Todo
-      | test_failure.Timeout(..)
-      | test_failure.Crashed(..)
-      | test_failure.Undef(..)
-      | test_failure.Generic -> option.None
+      _, _ -> option.None
     }
 
     test_failure.format_failure(

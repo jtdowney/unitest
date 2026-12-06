@@ -1,5 +1,6 @@
 import gleam/json.{type Json}
 import gleam/list
+import gleam/option
 import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
 import unitest/internal/outcome
@@ -35,6 +36,10 @@ fn encode_test_result(result: outcome.TestResult) -> Json {
     outcome.Passed -> [#("outcome", json.string("passed"))]
     outcome.Skipped -> [#("outcome", json.string("skipped"))]
     outcome.Failed(error) -> {
+      let #(file, line) = case error.location {
+        option.Some(test_failure.SourceLocation(file:, line:)) -> #(file, line)
+        option.None -> #("", 0)
+      }
       let details = case test_failure.details_text(error.kind) {
         "" -> []
         text -> [#("details", json.string(text))]
@@ -43,8 +48,8 @@ fn encode_test_result(result: outcome.TestResult) -> Json {
         #("outcome", json.string("failed")),
         #("kind", json.string(test_failure.kind_name(error.kind))),
         #("message", json.string(test_failure.message_text(error))),
-        #("file", json.string(error.file)),
-        #("line", json.int(error.line)),
+        #("file", json.string(file)),
+        #("line", json.int(line)),
         ..details
       ]
     }

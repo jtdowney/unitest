@@ -20,15 +20,12 @@ pub type TestResult {
   TestResult(item: discovery.Test, outcome: Outcome, duration: Duration)
 }
 
-fn unlocated_failure(
-  message: String,
-  kind: test_failure.FailureKind,
-) -> Outcome {
-  Failed(test_failure.TestFailure(message:, file: "", line: 0, kind:))
+fn unlocated_failure(kind: test_failure.FailureKind) -> Outcome {
+  Failed(test_failure.TestFailure(location: option.None, kind:))
 }
 
 pub fn generic_failure(message: String) -> Outcome {
-  unlocated_failure(message, test_failure.Generic)
+  unlocated_failure(test_failure.Generic(message:))
 }
 
 pub fn error_return(inspected_reason: String) -> Outcome {
@@ -36,14 +33,14 @@ pub fn error_return(inspected_reason: String) -> Outcome {
 }
 
 pub fn timeout(timeout_ms: Int) -> Outcome {
-  unlocated_failure("", test_failure.Timeout(timeout_ms:))
+  unlocated_failure(test_failure.Timeout(timeout_ms:))
 }
 
 pub fn crashed(
   reason: String,
   stack: List(test_failure.StackFrame),
 ) -> Outcome {
-  unlocated_failure("", test_failure.Crashed(reason:, stack:))
+  unlocated_failure(test_failure.Crashed(reason:, stack:))
 }
 
 pub fn undef(
@@ -51,7 +48,7 @@ pub fn undef(
   function function: String,
   arity arity: Int,
 ) -> Outcome {
-  unlocated_failure("", test_failure.Undef(module:, function:, arity:))
+  unlocated_failure(test_failure.Undef(module:, function:, arity:))
 }
 
 pub fn stack_frame(
@@ -65,8 +62,7 @@ pub fn stack_frame(
     module:,
     function:,
     arity: option.Some(arity),
-    file:,
-    line:,
+    location: test_failure.location(file, line),
   )
 }
 
@@ -216,8 +212,7 @@ fn parse_js_stack_line(line: String) -> Result(test_failure.StackFrame, Nil) {
         module:,
         function:,
         arity: option.None,
-        file:,
-        line: line_num,
+        location: test_failure.location(file, line_num),
       ))
     }
     _ -> Error(Nil)
@@ -318,35 +313,38 @@ fn gleam_error_decoder() -> decode.Decoder(Outcome) {
   use file <- decode.optional_field("file", "", decode.string)
   use line <- decode.optional_field("line", 0, decode.int)
 
+  let resolved_message =
+    string.to_option(message) |> option.unwrap(default_message)
+  let location = test_failure.location(file, line)
+
   let kind_decoder = case variant {
     "assert" -> {
       use start <- decode.optional_field("start", 0, decode.int)
       use end <- decode.optional_field("end", 0, decode.int)
       use assert_kind <- decode.then(decode_native_assert_kind())
-      decode.success(test_failure.Assert(start:, end:, kind: assert_kind))
+      decode.success(test_failure.Assert(
+        message: resolved_message,
+        span: test_failure.byte_span(start, end),
+        kind: assert_kind,
+      ))
     }
     "let_assert" -> {
       use start <- decode.optional_field("start", 0, decode.int)
       use end <- decode.optional_field("end", 0, decode.int)
       use value <- decode.optional_field("value", "", decode.string)
-      decode.success(test_failure.LetAssert(start:, end:, value:))
+      decode.success(test_failure.LetAssert(
+        message: resolved_message,
+        span: test_failure.byte_span(start, end),
+        value:,
+      ))
     }
-    "panic" -> decode.success(test_failure.Panic)
-    "todo" -> decode.success(test_failure.Todo)
-    _ -> decode.success(test_failure.Generic)
+    "panic" -> decode.success(test_failure.Panic(message: resolved_message))
+    "todo" -> decode.success(test_failure.Todo(message: resolved_message))
+    _ -> decode.success(test_failure.Generic(message: resolved_message))
   }
 
   use kind <- decode.then(kind_decoder)
-  let resolved_message =
-    string.to_option(message) |> option.unwrap(default_message)
-  decode.success(
-    Failed(test_failure.TestFailure(
-      message: resolved_message,
-      file:,
-      line:,
-      kind:,
-    )),
-  )
+  decode.success(Failed(test_failure.TestFailure(location:, kind:)))
 }
 
 fn decode_native_assert_kind() -> decode.Decoder(test_failure.AssertKind) {

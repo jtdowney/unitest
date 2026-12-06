@@ -11,12 +11,10 @@ fn binary_operator_failure(
   right right: test_failure.ExprKind,
 ) -> TestFailure {
   test_failure.TestFailure(
-    message:,
-    file: "",
-    line: 0,
+    location: option.None,
     kind: test_failure.Assert(
-      start: 0,
-      end: 0,
+      message:,
+      span: option.None,
       kind: test_failure.BinaryOperator(operator: "==", left:, right:),
     ),
   )
@@ -27,17 +25,14 @@ fn frame(module: String, file: String) -> test_failure.StackFrame {
     module:,
     function: "f",
     arity: option.Some(0),
-    file:,
-    line: 1,
+    location: test_failure.location(file, 1),
   )
 }
 
 fn generic_failure(message: String) -> TestFailure {
   test_failure.TestFailure(
-    message:,
-    file: "",
-    line: 0,
-    kind: test_failure.Generic,
+    location: option.None,
+    kind: test_failure.Generic(message:),
   )
 }
 
@@ -72,6 +67,11 @@ pub fn drop_internal_frames_keeps_user_drops_unitest_test() {
       "/app/build/dev/javascript/unitest/unitest@internal@unitest.mjs",
     ),
     frame("task_queues", "node:internal/process/task_queues"),
+    frame("unitest_worker_ffi", ""),
+    frame(
+      "pool",
+      "C:\\app\\build\\dev\\javascript\\unitest\\unitest\\internal\\pool.mjs",
+    ),
   ]
 
   assert test_failure.drop_internal_frames(input) == [my_mod, helpers, utils]
@@ -79,28 +79,37 @@ pub fn drop_internal_frames_keeps_user_drops_unitest_test() {
 
 pub fn extract_snippet_extracts_content_from_file_test() {
   use path <- with_snippet_file
-  assert test_failure.extract_snippet(path, 8, 13) == Ok("world")
+  assert test_failure.extract_snippet(path, test_failure.ByteSpan(8, 13))
+    == Ok("world")
 }
 
 pub fn extract_snippet_returns_none_for_invalid_range_test() {
-  let result = test_failure.extract_snippet("any_file.gleam", 10, 5)
+  let result =
+    test_failure.extract_snippet("any_file.gleam", test_failure.ByteSpan(10, 5))
   assert result == Error(Nil)
+  assert test_failure.byte_span(10, 5) == option.None
 }
 
 pub fn extract_snippet_returns_none_for_invalid_start_test() {
-  let result = test_failure.extract_snippet("any_file.gleam", 0, 10)
+  let result =
+    test_failure.extract_snippet("any_file.gleam", test_failure.ByteSpan(0, 10))
   assert result == Error(Nil)
+  assert test_failure.byte_span(0, 10) == option.None
 }
 
 pub fn extract_snippet_returns_none_for_missing_file_test() {
   let result =
-    test_failure.extract_snippet("nonexistent_file_12345.gleam", 1, 10)
+    test_failure.extract_snippet(
+      "nonexistent_file_12345.gleam",
+      test_failure.ByteSpan(1, 10),
+    )
   assert result == Error(Nil)
 }
 
 pub fn extract_snippet_trims_whitespace_test() {
   use path <- with_snippet_file
-  assert test_failure.extract_snippet(path, 5, 13) == Ok("world")
+  assert test_failure.extract_snippet(path, test_failure.ByteSpan(5, 13))
+    == Ok("world")
 }
 
 pub fn format_failure_generic_test() {
@@ -121,8 +130,7 @@ pub fn format_failure_includes_location_test() {
   let failure =
     test_failure.TestFailure(
       ..generic_failure("failed"),
-      file: "test/foo_test.gleam",
-      line: 25,
+      location: test_failure.location("test/foo_test.gleam", 25),
     )
   test_failure.format_failure(
     index: 1,
@@ -191,7 +199,11 @@ pub fn format_failure_labels_literal_values_test() {
 }
 
 pub fn format_failure_omits_location_when_file_empty_test() {
-  let failure = test_failure.TestFailure(..generic_failure("err"), line: 10)
+  let failure =
+    test_failure.TestFailure(
+      ..generic_failure("err"),
+      location: test_failure.location("", 10),
+    )
   test_failure.format_failure(
     index: 1,
     module: "m",
@@ -206,7 +218,10 @@ pub fn format_failure_omits_location_when_file_empty_test() {
 
 pub fn format_failure_omits_location_when_line_zero_test() {
   let failure =
-    test_failure.TestFailure(..generic_failure("err"), file: "test.gleam")
+    test_failure.TestFailure(
+      ..generic_failure("err"),
+      location: test_failure.location("test.gleam", 0),
+    )
   test_failure.format_failure(
     index: 1,
     module: "m",
@@ -256,7 +271,7 @@ pub fn format_failure_with_color_test() {
 pub fn format_failure_with_crashed_reason_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure(""),
+      location: option.None,
       kind: test_failure.Crashed("killed", []),
     )
   test_failure.format_failure(
@@ -274,21 +289,19 @@ pub fn format_failure_with_crashed_reason_test() {
 pub fn format_failure_with_crashed_stack_frames_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure(""),
+      location: option.None,
       kind: test_failure.Crashed("badmatch", [
         test_failure.StackFrame(
           module: "my_mod",
           function: "run",
           arity: option.Some(1),
-          file: "src/my_mod.gleam",
-          line: 12,
+          location: test_failure.location("src/my_mod.gleam", 12),
         ),
         test_failure.StackFrame(
           module: "my_mod",
           function: "call",
           arity: option.Some(0),
-          file: "src/my_mod.gleam",
-          line: 5,
+          location: test_failure.location("src/my_mod.gleam", 5),
         ),
       ]),
     )
@@ -307,14 +320,13 @@ pub fn format_failure_with_crashed_stack_frames_test() {
 pub fn format_failure_omits_unknown_frame_arity_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure(""),
+      location: option.None,
       kind: test_failure.Crashed("boom", [
         test_failure.StackFrame(
           module: "app",
           function: "run",
           arity: option.None,
-          file: "src/app.mjs",
-          line: 10,
+          location: test_failure.location("src/app.mjs", 10),
         ),
       ]),
     )
@@ -333,12 +345,10 @@ pub fn format_failure_omits_unknown_frame_arity_test() {
 pub fn format_failure_with_function_call_test() {
   let failure =
     test_failure.TestFailure(
-      message: "Assertion failed",
-      file: "",
-      line: 0,
+      location: option.None,
       kind: test_failure.Assert(
-        start: 0,
-        end: 0,
+        message: "Assertion failed",
+        span: option.None,
         kind: test_failure.FunctionCall(arguments: [
           test_failure.Expression("\"hello\""),
           test_failure.Literal("5"),
@@ -361,10 +371,12 @@ pub fn format_failure_with_function_call_test() {
 pub fn format_failure_with_let_assert_test() {
   let failure =
     test_failure.TestFailure(
-      message: "Pattern match failed",
-      file: "",
-      line: 0,
-      kind: test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
+      location: option.None,
+      kind: test_failure.LetAssert(
+        message: "Pattern match failed",
+        span: option.None,
+        value: "Error(Nil)",
+      ),
     )
 
   test_failure.format_failure(
@@ -382,10 +394,8 @@ pub fn format_failure_with_let_assert_test() {
 pub fn format_failure_with_panic_test() {
   let failure =
     test_failure.TestFailure(
-      message: "explicit panic",
-      file: "test.gleam",
-      line: 5,
-      kind: test_failure.Panic,
+      location: test_failure.location("test.gleam", 5),
+      kind: test_failure.Panic(message: "explicit panic"),
     )
   test_failure.format_failure(
     index: 1,
@@ -402,7 +412,7 @@ pub fn format_failure_with_panic_test() {
 pub fn format_failure_with_timeout_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure(""),
+      location: option.None,
       kind: test_failure.Timeout(5000),
     )
   test_failure.format_failure(
@@ -420,10 +430,8 @@ pub fn format_failure_with_timeout_test() {
 pub fn format_failure_with_todo_test() {
   let failure =
     test_failure.TestFailure(
-      message: "not implemented yet",
-      file: "test.gleam",
-      line: 10,
-      kind: test_failure.Todo,
+      location: test_failure.location("test.gleam", 10),
+      kind: test_failure.Todo(message: "not implemented yet"),
     )
   test_failure.format_failure(
     index: 1,
@@ -440,7 +448,7 @@ pub fn format_failure_with_todo_test() {
 pub fn format_failure_with_undef_test() {
   let failure =
     test_failure.TestFailure(
-      ..generic_failure(""),
+      location: option.None,
       kind: test_failure.Undef(module: "my_mod", function: "missing", arity: 2),
     )
   test_failure.format_failure(

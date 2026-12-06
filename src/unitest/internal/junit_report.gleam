@@ -1,6 +1,7 @@
 import gleam/float
 import gleam/int
 import gleam/list
+import gleam/option
 import gleam/string
 import gleam/string_tree
 import gleam/time/duration.{type Duration}
@@ -113,11 +114,14 @@ fn encode_testcase(result: outcome.TestResult) -> xmb.Xml {
 
 fn testcase_location(result: outcome.TestResult) -> #(String, Int) {
   case result.outcome {
-    outcome.Failed(error) if error.file != "" && error.line > 0 -> #(
-      error.file,
-      error.line,
+    outcome.Failed(test_failure.TestFailure(
+      location: option.Some(test_failure.SourceLocation(file:, line:)),
+      ..,
+    )) -> #(file, line)
+    outcome.Failed(_) | outcome.Passed | outcome.Skipped -> #(
+      result.item.file_path,
+      result.item.line_span.start_line,
     )
-    _ -> #(result.item.file_path, result.item.line_span.start_line)
   }
 }
 
@@ -129,9 +133,10 @@ fn encode_failure(error: TestFailure) -> xmb.Xml {
     Ok(#(first, _)) -> #(first, full_message)
     Error(Nil) -> #(full_message, "")
   }
-  let location = case error.file, error.line {
-    "", _ | _, 0 -> ""
-    file, line -> file <> ":" <> int.to_string(line)
+  let location = case error.location {
+    option.None -> ""
+    option.Some(test_failure.SourceLocation(file:, line:)) ->
+      file <> ":" <> int.to_string(line)
   }
   let details = test_failure.details_text(error.kind)
   let body = utils.join_present([location, extra_message, details], "\n")

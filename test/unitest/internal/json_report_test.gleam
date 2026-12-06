@@ -17,12 +17,14 @@ fn make_test(module: String, name: String) -> discovery.Test {
 }
 
 fn make_failure(
-  message: String,
   file: String,
   line: Int,
   kind: test_failure.FailureKind,
 ) -> Outcome {
-  outcome.Failed(test_failure.TestFailure(message:, file:, line:, kind:))
+  outcome.Failed(test_failure.TestFailure(
+    location: test_failure.location(file, line),
+    kind:,
+  ))
 }
 
 pub fn encode_empty_results_test() {
@@ -57,12 +59,11 @@ pub fn encode_all_failure_kinds_test() {
     outcome.TestResult(
       item: make_test("a_test", "assert_test"),
       outcome: make_failure(
-        "Assertion failed",
         "test/a_test.gleam",
         10,
         test_failure.Assert(
-          start: 0,
-          end: 0,
+          message: "Assertion failed",
+          span: option.None,
           kind: test_failure.OtherExpression,
         ),
       ),
@@ -71,32 +72,37 @@ pub fn encode_all_failure_kinds_test() {
     outcome.TestResult(
       item: make_test("a_test", "let_assert_test"),
       outcome: make_failure(
-        "Let assert failed",
         "test/a_test.gleam",
         20,
-        test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
+        test_failure.LetAssert(
+          message: "Let assert failed",
+          span: option.None,
+          value: "Error(Nil)",
+        ),
       ),
       duration: duration.milliseconds(2),
     ),
     outcome.TestResult(
       item: make_test("a_test", "panic_test"),
-      outcome: make_failure("boom", "test/a_test.gleam", 30, test_failure.Panic),
+      outcome: make_failure(
+        "test/a_test.gleam",
+        30,
+        test_failure.Panic(message: "boom"),
+      ),
       duration: duration.milliseconds(3),
     ),
     outcome.TestResult(
       item: make_test("a_test", "todo_test"),
       outcome: make_failure(
-        "implement me",
         "test/a_test.gleam",
         40,
-        test_failure.Todo,
+        test_failure.Todo(message: "implement me"),
       ),
       duration: duration.milliseconds(4),
     ),
     outcome.TestResult(
       item: make_test("a_test", "timeout_test"),
       outcome: make_failure(
-        "",
         "test/a_test.gleam",
         50,
         test_failure.Timeout(timeout_ms: 500),
@@ -106,7 +112,6 @@ pub fn encode_all_failure_kinds_test() {
     outcome.TestResult(
       item: make_test("a_test", "crashed_test"),
       outcome: make_failure(
-        "",
         "test/a_test.gleam",
         60,
         test_failure.Crashed(reason: "killed", stack: [
@@ -114,8 +119,7 @@ pub fn encode_all_failure_kinds_test() {
             module: "a_test",
             function: "crashed_test",
             arity: option.Some(0),
-            file: "test/a_test.gleam",
-            line: 61,
+            location: test_failure.location("test/a_test.gleam", 61),
           ),
         ]),
       ),
@@ -124,7 +128,6 @@ pub fn encode_all_failure_kinds_test() {
     outcome.TestResult(
       item: make_test("a_test", "undef_test"),
       outcome: make_failure(
-        "",
         "test/a_test.gleam",
         70,
         test_failure.Undef(module: "foo", function: "bar", arity: 1),
@@ -134,10 +137,11 @@ pub fn encode_all_failure_kinds_test() {
     outcome.TestResult(
       item: make_test("a_test", "generic_test"),
       outcome: make_failure(
-        "Test returned Error: \"bad\"\nnext\\line",
         "test\\a_test.gleam",
         80,
-        test_failure.Generic,
+        test_failure.Generic(
+          message: "Test returned Error: \"bad\"\nnext\\line",
+        ),
       ),
       duration: duration.milliseconds(7),
     ),
@@ -175,12 +179,11 @@ pub fn encode_includes_failure_details_test() {
     outcome.TestResult(
       item: make_test("wibble_test", "binary_assert_test"),
       outcome: make_failure(
-        "Assertion failed",
         "test/wibble_test.gleam",
         10,
         test_failure.Assert(
-          start: 0,
-          end: 0,
+          message: "Assertion failed",
+          span: option.None,
           kind: test_failure.BinaryOperator(
             operator: "==",
             left: test_failure.Expression("2"),
@@ -193,20 +196,22 @@ pub fn encode_includes_failure_details_test() {
     outcome.TestResult(
       item: make_test("wibble_test", "let_assert_test"),
       outcome: make_failure(
-        "Let assert failed",
         "test/wibble_test.gleam",
         20,
-        test_failure.LetAssert(start: 0, end: 0, value: "Error(Nil)"),
+        test_failure.LetAssert(
+          message: "Let assert failed",
+          span: option.None,
+          value: "Error(Nil)",
+        ),
       ),
       duration: duration.milliseconds(0),
     ),
     outcome.TestResult(
       item: make_test("wibble_test", "panic_test"),
       outcome: make_failure(
-        "wobble",
         "test/wibble_test.gleam",
         30,
-        test_failure.Panic,
+        test_failure.Panic(message: "wobble"),
       ),
       duration: duration.milliseconds(0),
     ),

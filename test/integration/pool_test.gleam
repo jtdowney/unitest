@@ -1,4 +1,5 @@
 import gleam/list
+import gleam/option
 import gleam/string
 import gleam/time/duration.{type Duration}
 import unitest/internal/discovery
@@ -271,8 +272,11 @@ pub fn sync_cpu_hang_times_out_and_recovers_test() {
   let assert [r_hang, r_next] = results
   let assert outcome.Failed(failure) = r_hang.outcome
   assert failure.kind == test_failure.Timeout(80)
-  assert failure.file == "test/integration/pool_test.gleam"
-  assert failure.line == 1
+  assert failure.location
+    == option.Some(test_failure.SourceLocation(
+      file: "test/integration/pool_test.gleam",
+      line: 1,
+    ))
   assert r_next.outcome == outcome.Passed
 }
 
