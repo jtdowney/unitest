@@ -133,62 +133,50 @@ pub fn format_error(error: Error) -> String {
   case error {
     DirectoryError(err) ->
       "Could not read test directory: " <> simplifile.describe_error(err)
-    ModuleErrors(read_errors:, parse_errors:, invalid_signatures:) ->
-      [
-        format_read_errors(read_errors),
-        format_parse_errors(parse_errors),
-        format_signature_errors(invalid_signatures),
-      ]
+    ModuleErrors(read_errors:, parse_errors:, invalid_signatures:) -> {
+      let read_section = case read_errors {
+        [] -> ""
+        _ ->
+          "Could not read test files:\n"
+          <> utils.indented_lines(
+            list.map(read_errors, fn(pair) {
+              pair.0 <> ": " <> simplifile.describe_error(pair.1)
+            }),
+          )
+      }
+      let parse_section = case parse_errors {
+        [] -> ""
+        _ ->
+          "Could not parse test files:\n"
+          <> utils.indented_lines(
+            list.map(parse_errors, fn(err) {
+              case err.line {
+                option.Some(line) ->
+                  err.path <> ":" <> int.to_string(line) <> ": " <> err.detail
+                option.None -> err.path <> ": " <> err.detail
+              }
+            }),
+          )
+      }
+      let signature_section = case invalid_signatures {
+        [] -> ""
+        _ ->
+          "Test functions must take 0 arguments:\n"
+          <> utils.indented_lines(
+            list.map(invalid_signatures, fn(sig) {
+              sig.path
+              <> ":"
+              <> int.to_string(sig.line)
+              <> ": "
+              <> sig.name
+              <> "/"
+              <> int.to_string(sig.arity)
+            }),
+          )
+      }
+      [read_section, parse_section, signature_section]
       |> utils.join_present("\n\n")
-  }
-}
-
-fn format_read_errors(errors: List(#(String, simplifile.FileError))) -> String {
-  case errors {
-    [] -> ""
-    _ ->
-      "Could not read test files:\n"
-      <> utils.indented_lines(
-        list.map(errors, fn(pair) {
-          pair.0 <> ": " <> simplifile.describe_error(pair.1)
-        }),
-      )
-  }
-}
-
-fn format_parse_errors(errors: List(ParseError)) -> String {
-  case errors {
-    [] -> ""
-    _ ->
-      "Could not parse test files:\n"
-      <> utils.indented_lines(
-        list.map(errors, fn(err) {
-          case err.line {
-            option.Some(line) ->
-              err.path <> ":" <> int.to_string(line) <> ": " <> err.detail
-            option.None -> err.path <> ": " <> err.detail
-          }
-        }),
-      )
-  }
-}
-
-fn format_signature_errors(errors: List(SignatureError)) -> String {
-  case errors {
-    [] -> ""
-    _ ->
-      "Test functions must take 0 arguments:\n"
-      <> utils.indented_lines(
-        list.map(errors, fn(sig) {
-          sig.path
-          <> ":"
-          <> int.to_string(sig.line)
-          <> ": "
-          <> sig.name
-          <> "/"
-          <> int.to_string(sig.arity)
-        }),
-      )
+    }
   }
 }
 
