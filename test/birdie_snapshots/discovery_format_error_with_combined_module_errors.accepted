@@ -1,0 +1,15 @@
+---
+version: 2.0.2
+title: discovery format_error with combined module errors
+file: ./test/unitest/internal/discovery_test.gleam
+test_name: format_error_formats_directory_and_read_errors_test
+---
+Could not read test files:
+  test/unreadable_test.gleam: Permission denied
+
+Could not parse test files:
+  test/broken_test.gleam:4: unexpected token LeftBrace
+  test/eof_test.gleam: unexpected end of input
+
+Test functions must take 0 arguments:
+  test/sig_test.gleam:2: bad_test/1

@@ -1,0 +1,9 @@
+---
+version: 2.0.0
+title: format_failure omits unknown frame arity
+file: ./test/unitest/internal/test_failure_test.gleam
+test_name: format_failure_omits_unknown_frame_arity_test
+---
+1) worker_test.js_crash_test (< 1ms)
+   Process crashed: boom
+  in app:run (src/app.mjs:10)

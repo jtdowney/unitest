@@ -1,0 +1,8 @@
+---
+version: 2.0.2
+title: discovery format_error with invalid signature
+file: ./test/unitest/internal/discovery_test.gleam
+test_name: from_directory_fails_on_invalid_signature_with_line_test
+---
+Test functions must take 0 arguments:
+  <tmp>/sig_test.gleam:2: bad_test/1

@@ -4,10 +4,9 @@ title: format_failure with binary operator
 file: ./test/unitest/internal/test_failure_test.gleam
 test_name: format_failure_with_binary_operator_test
 ---
-1) mod.test (< 1ms)
+1) math_test.equality_test (< 1ms)
 
-     assert x == 6
-
-   left:  5 (expression)
-   right: 6 (literal)
+   left:  5
+   right: 6
+   operator: ==
    Assertion failed

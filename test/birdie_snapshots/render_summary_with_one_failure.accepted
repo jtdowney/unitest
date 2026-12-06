@@ -10,6 +10,6 @@ Seed: 42
 
 
 Failures:
-1) foo.bad_test (5ms)
-   test/foo.gleam:12
+1) math_test.addition_test (5ms)
+   test/math_test.gleam:12
    boom
