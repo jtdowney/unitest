@@ -51,12 +51,10 @@ pub fn from_gleam_error_decodes_assert_binary_operator_test() {
 
   assert outcome.from_gleam_error(raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "Assertion failed",
-      file: "test/a.gleam",
-      line: 12,
+      location: test_failure.location("test/a.gleam", 12),
       kind: test_failure.Assert(
-        start: 10,
-        end: 25,
+        message: "Assertion failed",
+        span: test_failure.byte_span(10, 25),
         kind: test_failure.BinaryOperator(
           operator: "==",
           left: test_failure.Literal("1"),
@@ -85,12 +83,10 @@ pub fn from_gleam_error_decodes_assert_function_call_and_other_test() {
     ])
   assert outcome.from_gleam_error(fn_call_raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "Assertion failed",
-      file: "test/a.gleam",
-      line: 5,
+      location: test_failure.location("test/a.gleam", 5),
       kind: test_failure.Assert(
-        start: 1,
-        end: 20,
+        message: "Assertion failed",
+        span: test_failure.byte_span(1, 20),
         kind: test_failure.FunctionCall([
           test_failure.Literal("\"hello\""),
           test_failure.Unevaluated,
@@ -109,12 +105,10 @@ pub fn from_gleam_error_decodes_assert_function_call_and_other_test() {
     ])
   assert outcome.from_gleam_error(other_raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "other expr",
-      file: "test/a.gleam",
-      line: 8,
+      location: test_failure.location("test/a.gleam", 8),
       kind: test_failure.Assert(
-        start: 2,
-        end: 15,
+        message: "other expr",
+        span: test_failure.byte_span(2, 15),
         kind: test_failure.OtherExpression,
       ),
     ))
@@ -132,10 +126,12 @@ pub fn from_gleam_error_decodes_let_assert_panic_and_todo_test() {
     ])
   assert outcome.from_gleam_error(let_assert_raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "Let assert failed",
-      file: "test/b.gleam",
-      line: 7,
-      kind: test_failure.LetAssert(start: 3, end: 18, value: "Error(Nil)"),
+      location: test_failure.location("test/b.gleam", 7),
+      kind: test_failure.LetAssert(
+        message: "Let assert failed",
+        span: test_failure.byte_span(3, 18),
+        value: "Error(Nil)",
+      ),
     ))
 
   let panic_raw =
@@ -147,10 +143,8 @@ pub fn from_gleam_error_decodes_let_assert_panic_and_todo_test() {
     ])
   assert outcome.from_gleam_error(panic_raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "boom",
-      file: "test/b.gleam",
-      line: 9,
-      kind: test_failure.Panic,
+      location: test_failure.location("test/b.gleam", 9),
+      kind: test_failure.Panic(message: "boom"),
     ))
 
   let todo_raw =
@@ -161,10 +155,8 @@ pub fn from_gleam_error_decodes_let_assert_panic_and_todo_test() {
     ])
   assert outcome.from_gleam_error(todo_raw)
     == outcome.Failed(test_failure.TestFailure(
-      message: "Panic",
-      file: "test/b.gleam",
-      line: 11,
-      kind: test_failure.Todo,
+      location: test_failure.location("test/b.gleam", 11),
+      kind: test_failure.Todo(message: "Panic"),
     ))
 }
 
@@ -201,10 +193,8 @@ pub fn decode_direct_worker_outcomes_test() {
     ])
   assert outcome.from_dynamic(gleam_err_wrapped)
     == outcome.Failed(test_failure.TestFailure(
-      message: "oops",
-      file: "test/c.gleam",
-      line: 4,
-      kind: test_failure.Panic,
+      location: test_failure.location("test/c.gleam", 4),
+      kind: test_failure.Panic(message: "oops"),
     ))
 }
 
@@ -274,29 +264,31 @@ pub fn parse_js_stack_extracts_frames_test() {
         module: "my_mod",
         function: "run_it",
         arity: option.None,
-        file: "/Users/me/proj/build/dev/javascript/pkg/my_mod.mjs",
-        line: 42,
+        location: test_failure.location(
+          "/Users/me/proj/build/dev/javascript/pkg/my_mod.mjs",
+          42,
+        ),
       ),
       test_failure.StackFrame(
         module: "runner",
         function: "<anonymous>",
         arity: option.None,
-        file: "/Users/me/proj/test/runner.mjs",
-        line: 15,
+        location: test_failure.location("/Users/me/proj/test/runner.mjs", 15),
       ),
       test_failure.StackFrame(
         module: "widget",
         function: "Widget",
         arity: option.None,
-        file: "C:/Users/me/proj/widget.mjs",
-        line: 18,
+        location: test_failure.location("C:/Users/me/proj/widget.mjs", 18),
       ),
       test_failure.StackFrame(
         module: "cjs_widget",
         function: "CjsWidget",
         arity: option.None,
-        file: "C:\\Users\\me\\proj\\cjs_widget.cjs",
-        line: 22,
+        location: test_failure.location(
+          "C:\\Users\\me\\proj\\cjs_widget.cjs",
+          22,
+        ),
       ),
     ]
 }
@@ -340,8 +332,7 @@ pub fn decode_js_error_translates_or_builds_crashed_stack_test() {
           module: "wibble",
           function: "wobble",
           arity: option.None,
-          file: "/app/test/wibble.mjs",
-          line: 3,
+          location: test_failure.location("/app/test/wibble.mjs", 3),
         ),
       ],
     )
@@ -380,8 +371,7 @@ pub fn decode_js_error_translates_or_builds_crashed_stack_test() {
         module: "wibble",
         function: "boom",
         arity: option.None,
-        file: "/app/test/wibble.mjs",
-        line: 9,
+        location: test_failure.location("/app/test/wibble.mjs", 9),
       ),
     ])
 }

@@ -44,10 +44,8 @@ fn make_result(
 
 fn generic_failure(message: String) -> TestFailure {
   test_failure.TestFailure(
-    message:,
-    file: "",
-    line: 0,
-    kind: test_failure.Generic,
+    location: option.None,
+    kind: test_failure.Generic(message:),
   )
 }
 
@@ -645,8 +643,8 @@ pub fn ensure_location_backfills_missing_file_and_line_test() {
   let result = make_result(t, outcome.Failed(generic_failure("boom")), 5)
   let normalized = unitest.ensure_location(result)
   let assert outcome.Failed(error) = normalized.outcome
-  assert error.file == "test/foo.gleam"
-  assert error.line == 17
+  assert error.location
+    == option.Some(test_failure.SourceLocation(file: "test/foo.gleam", line: 17))
 }
 
 pub fn ensure_location_backfills_when_only_line_is_zero_test() {
@@ -661,32 +659,31 @@ pub fn ensure_location_backfills_when_only_line_is_zero_test() {
     )
   let partial =
     test_failure.TestFailure(
-      message: "boom",
-      file: "test/other.gleam",
-      line: 0,
-      kind: test_failure.Generic,
+      location: test_failure.location("test/other.gleam", 0),
+      kind: test_failure.Generic(message: "boom"),
     )
   let normalized =
     unitest.ensure_location(make_result(t, outcome.Failed(partial), 5))
   let assert outcome.Failed(error) = normalized.outcome
-  assert error.file == "test/foo.gleam"
-  assert error.line == 9
+  assert error.location
+    == option.Some(test_failure.SourceLocation(file: "test/foo.gleam", line: 9))
 }
 
 pub fn ensure_location_preserves_populated_location_test() {
   let t = make_test("foo", "bad_test", [])
   let located =
     test_failure.TestFailure(
-      message: "boom",
-      file: "test/exact.gleam",
-      line: 42,
-      kind: test_failure.Generic,
+      location: test_failure.location("test/exact.gleam", 42),
+      kind: test_failure.Generic(message: "boom"),
     )
   let normalized =
     unitest.ensure_location(make_result(t, outcome.Failed(located), 5))
   let assert outcome.Failed(error) = normalized.outcome
-  assert error.file == "test/exact.gleam"
-  assert error.line == 42
+  assert error.location
+    == option.Some(test_failure.SourceLocation(
+      file: "test/exact.gleam",
+      line: 42,
+    ))
 }
 
 pub fn ensure_location_leaves_passed_and_skipped_unchanged_test() {
@@ -738,10 +735,8 @@ pub fn summarize_results_preserves_failure_order_test() {
   let t2 = make_test("m", "second_fail_test", [])
   let located =
     test_failure.TestFailure(
-      message: "exact",
-      file: "test/exact.gleam",
-      line: 77,
-      kind: test_failure.Generic,
+      location: test_failure.location("test/exact.gleam", 77),
+      kind: test_failure.Generic(message: "exact"),
     )
   let results = [
     make_result(t1, outcome.Failed(generic_failure("first")), 5),
@@ -758,12 +753,15 @@ pub fn summarize_results_preserves_failure_order_test() {
 
   let assert [f1, f2] = report.failures
   assert f1.item == t1
-  assert f1.error.message == "first"
+  assert test_failure.message_text(f1.error) == "first"
   assert f1.duration == duration.milliseconds(5)
   assert f2.item == t2
-  assert f2.error.message == "exact"
-  assert f2.error.file == "test/exact.gleam"
-  assert f2.error.line == 77
+  assert test_failure.message_text(f2.error) == "exact"
+  assert f2.error.location
+    == option.Some(test_failure.SourceLocation(
+      file: "test/exact.gleam",
+      line: 77,
+    ))
   assert f2.duration == duration.milliseconds(8)
 }
 
@@ -1248,10 +1246,8 @@ pub fn render_summary_multiple_failures_with_skipped_test() {
     unitest.FailureRecord(
       item: make_test("foo", "bad_test", []),
       error: test_failure.TestFailure(
-        message: "boom",
-        file: "test/foo.gleam",
-        line: 12,
-        kind: test_failure.Generic,
+        location: test_failure.location("test/foo.gleam", 12),
+        kind: test_failure.Generic(message: "boom"),
       ),
       duration: duration.milliseconds(5),
     )
@@ -1259,9 +1255,7 @@ pub fn render_summary_multiple_failures_with_skipped_test() {
     unitest.FailureRecord(
       item: make_test("bar", "worse_test", []),
       error: test_failure.TestFailure(
-        message: "",
-        file: "test/bar.gleam",
-        line: 30,
+        location: test_failure.location("test/bar.gleam", 30),
         kind: test_failure.Timeout(timeout_ms: 1000),
       ),
       duration: duration.milliseconds(1000),
@@ -1300,10 +1294,8 @@ pub fn render_summary_one_failure_test() {
     unitest.FailureRecord(
       item: make_test("foo", "bad_test", []),
       error: test_failure.TestFailure(
-        message: "boom",
-        file: "test/foo.gleam",
-        line: 12,
-        kind: test_failure.Generic,
+        location: test_failure.location("test/foo.gleam", 12),
+        kind: test_failure.Generic(message: "boom"),
       ),
       duration: duration.milliseconds(5),
     )

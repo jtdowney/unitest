@@ -263,8 +263,7 @@ pub fn busy_crash_emits_crashed_and_spawns_replacement_test() {
       "my_mod",
       "a_test",
       option.Some(0),
-      "test/a.gleam",
-      3,
+      test_failure.location("test/a.gleam", 3),
     )
   let #(s2, a2) = pool.on_worker_exited(s1, 0, "boom", [frame], 25)
   let r1 =

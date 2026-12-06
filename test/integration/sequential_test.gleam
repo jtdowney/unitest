@@ -1,5 +1,6 @@
 import gleam/int
 import gleam/list
+import gleam/option
 import gleam/time/duration.{type Duration}
 import unitest
 import unitest/internal/discovery
@@ -104,8 +105,11 @@ pub fn real_sequential_run_continues_after_timeout_test() {
   assert r5.outcome == outcome.Passed
   let assert outcome.Failed(failure) = r3.outcome
   assert failure.kind == test_failure.Timeout(100)
-  assert failure.file == "test/integration/sequential_test.gleam"
-  assert failure.line == 1
+  assert failure.location
+    == option.Some(test_failure.SourceLocation(
+      file: "test/integration/sequential_test.gleam",
+      line: 1,
+    ))
 }
 
 pub fn interleaved_skips_preserve_plan_order_at_one_worker_test() {
@@ -152,10 +156,12 @@ pub fn check_results_and_guard_skip_test() {
   )
   let assert [r_err, r_guard, r_pass] = checked_results
   let assert outcome.Failed(failure) = r_err.outcome
-  assert failure.kind == test_failure.Generic
-  assert failure.message == "Test returned Error: \"bad\""
-  assert failure.file == "test/integration/sequential_test.gleam"
-  assert failure.line == 26
+  assert failure.kind == test_failure.Generic("Test returned Error: \"bad\"")
+  assert failure.location
+    == option.Some(test_failure.SourceLocation(
+      file: "test/integration/sequential_test.gleam",
+      line: 26,
+    ))
   assert r_guard.outcome == outcome.Skipped
   assert r_pass.outcome == outcome.Passed
 
