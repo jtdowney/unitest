@@ -20,6 +20,7 @@ import gleam/time/duration
 import prng/random
 import simplifile
 import unitest/internal/discovery
+import unitest/internal/json_report
 import unitest/internal/outcome.{type Outcome}
 import unitest/internal/pool
 import unitest/internal/test_failure.{type TestFailure}
@@ -182,6 +183,7 @@ pub type CliOptions {
     timeout: Option(Int),
     trace: Bool,
     slowest: Option(Int),
+    json_report: Option(String),
   )
 }
 
@@ -197,6 +199,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       use timeout <- clip.parameter
       use trace <- clip.parameter
       use slowest <- clip.parameter
+      use json_report <- clip.parameter
       use file <- clip.parameter
 
       resolve_location(tests, file)
@@ -209,6 +212,7 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
           timeout: option.from_result(timeout),
           trace:,
           slowest: option.from_result(slowest),
+          json_report: option.from_result(json_report),
         )
       })
     })
@@ -256,6 +260,12 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
       |> opt.try_map(require_minimum(_, 1, "Slowest count must be positive"))
       |> opt.optional,
     )
+    |> clip.opt(
+      opt.new("json-report")
+      |> opt.help("Write JSON test report to a file")
+      |> opt.try_map(parse_json_report)
+      |> opt.optional,
+    )
     |> clip.arg(
       arg.new("file")
       |> arg.help(
@@ -279,6 +289,13 @@ pub fn parse_cli_args(args: List(String)) -> Result(CliOptions, String) {
   })
 
   cli_opts_result
+}
+
+fn parse_json_report(path: String) -> Result(String, String) {
+  case path {
+    "" -> Error("JSON report path cannot be empty")
+    _ -> Ok(path)
+  }
 }
 
 fn parse_workers(raw: String) -> Result(Workers, String) {
@@ -750,6 +767,13 @@ fn run_with_args(args: List(String), options: Options) -> Nil {
 
 fn run_with_cli_opts(cli_opts: CliOptions, options: Options) -> Nil {
   let use_color = should_use_color(cli_opts.no_color)
+  case cli_opts.json_report {
+    option.Some(path) -> {
+      let _ = simplifile.delete_file(path)
+      Nil
+    }
+    option.None -> Nil
+  }
   case discovery.from_fs() {
     Error(error) -> {
       io.println_error(discovery.format_error(error))
@@ -793,21 +817,17 @@ fn run_discovered(
   use_color: Bool,
   tests: List(discovery.Test),
 ) -> Nil {
-  let unfiltered = cli_opts.filter == Filter(AllLocations, option.None)
-  use <- bool.lazy_guard(when: unfiltered && list.is_empty(tests), return: fn() {
-    io.println_error("Warning: no tests found in test/")
-    halt(0)
-  })
-
   let chosen_seed =
     option.or(cli_opts.seed, options.seed)
     |> option.lazy_unwrap(fn() { int.random(2_147_483_647) })
 
-  let sorted =
-    list.sort(tests, fn(a, b) {
-      string.compare(a.module, b.module)
-      |> order.break_tie(string.compare(a.name, b.name))
-    })
+  let unfiltered = cli_opts.filter == Filter(AllLocations, option.None)
+  use <- bool.lazy_guard(when: unfiltered && list.is_empty(tests), return: fn() {
+    io.println_error("Warning: no tests found in test/")
+    halt(write_reports(cli_opts, [], chosen_seed, 0, 0))
+  })
+
+  let sorted = list.sort(tests, discovery.compare)
   let seed = random.new_seed(chosen_seed)
   let #(shuffled, _) = random.step(random.shuffle(sorted), seed)
 
@@ -848,7 +868,15 @@ fn run_discovered(
           False -> summary
         }
         io.println(output)
-        halt(exit_code(report))
+        let code =
+          write_reports(
+            cli_opts,
+            results,
+            chosen_seed,
+            runtime_ms,
+            exit_code(report),
+          )
+        halt(code)
       }
 
       execute_plan(
@@ -859,6 +887,39 @@ fn run_discovered(
         on_result,
         on_done,
       )
+    }
+  }
+}
+
+@internal
+pub fn write_json_report(path: String, content: String) -> Result(Nil, String) {
+  simplifile.write(to: path, contents: content <> "\n")
+  |> result.map_error(fn(err) {
+    "Error: Could not write JSON report to "
+    <> path
+    <> ": "
+    <> simplifile.describe_error(err)
+  })
+}
+
+fn write_reports(
+  cli_opts: CliOptions,
+  results: List(outcome.TestResult),
+  seed: Int,
+  runtime_ms: Int,
+  base_exit: Int,
+) -> Int {
+  case cli_opts.json_report {
+    option.None -> base_exit
+    option.Some(path) -> {
+      let encoded = json_report.encode(results, seed:, runtime_ms:)
+      case write_json_report(path, encoded) {
+        Ok(Nil) -> base_exit
+        Error(message) -> {
+          io.println_error(message)
+          1
+        }
+      }
     }
   }
 }

@@ -149,7 +149,14 @@ fn format_values(kind: FailureKind, use_color: Bool) -> String {
   }
 }
 
-fn message_text(failure: TestFailure) -> String {
+pub fn details_text(kind: FailureKind) -> String {
+  format_values(kind, False)
+  |> string.split("\n")
+  |> list.map(string.trim)
+  |> utils.join_present("\n")
+}
+
+pub fn message_text(failure: TestFailure) -> String {
   case failure.kind {
     Timeout(timeout_ms:) ->
       "Test timed out after " <> int.to_string(timeout_ms) <> "ms"
