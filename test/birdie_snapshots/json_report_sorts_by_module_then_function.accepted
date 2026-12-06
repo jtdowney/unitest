@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: json_report sorts by module then function
+file: ./test/unitest/internal/json_report_test.gleam
+test_name: encode_sorts_by_module_then_function_test
+---
+{"seed":1,"runtime_ms":0,"tests":[{"module":"wibble_test","function":"a_test","duration_ms":0,"outcome":"passed"},{"module":"wibble_test","function":"b_test","duration_ms":0,"outcome":"passed"},{"module":"wobble_test","function":"a_test","duration_ms":0,"outcome":"passed"}]}

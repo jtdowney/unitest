@@ -1,0 +1,10 @@
+---
+version: 2.0.2
+title: junit_report escapes xml
+file: ./test/unitest/internal/junit_report_test.gleam
+test_name: encode_escapes_xml_test
+---
+<?xml version="1.0" encoding="UTF-8"?><testsuites name="unitest" tests="1" failures="1" errors="0" skipped="0" time="0.042"><testsuite name="mod&amp;&lt;1&gt;" tests="1" failures="1" errors="0" skipped="0" time="0.042"><testcase classname="mod&amp;&lt;1&gt;" name="fn&quot;'&lt;2&gt;	
+" time="0.042" file="test/mod.gleam" line="12"><failure type="generic" message="bad &amp; &quot;quoted&quot; &lt;tag&gt; 'x'	">test/mod.gleam:12
+bad &amp; "quoted" &lt;tag&gt; 'x'	
+more &lt;xml&gt;</failure></testcase></testsuite></testsuites>

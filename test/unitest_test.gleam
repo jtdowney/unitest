@@ -26,6 +26,7 @@ fn default_opts() -> unitest.CliOptions {
     trace: False,
     slowest: option.None,
     json_report: option.None,
+    junit_report: option.None,
   )
 }
 
@@ -1376,27 +1377,59 @@ pub fn parse_json_report_file_allows_trace_and_slowest_test() {
     )
 }
 
-pub fn write_json_report_writes_file_with_trailing_newline_test() {
+pub fn write_report_file_writes_file_with_trailing_newline_test() {
   let assert Ok(Nil) = {
     use dir <- temporary.create(temporary.directory())
     let path = dir <> "/report.json"
-    let assert Ok(Nil) = unitest.write_json_report(path, "{\"seed\":1}")
+    let assert Ok(Nil) = unitest.write_report_file("JSON", path, "{\"seed\":1}")
     let assert Ok(contents) = simplifile.read(path)
     assert contents == "{\"seed\":1}\n"
     Nil
   }
 }
 
-pub fn write_json_report_fails_when_parent_dir_missing_test() {
+pub fn write_report_file_fails_when_parent_dir_missing_test() {
   let assert Ok(Nil) = {
     use dir <- temporary.create(temporary.directory())
     let path = dir <> "/missing/report.json"
-    let assert Error(message) = unitest.write_json_report(path, "{}")
-    assert string.starts_with(
-      message,
-      "Error: Could not write JSON report to " <> path <> ": ",
-    )
+    let assert Error(message) = unitest.write_report_file("JSON", path, "{}")
+    assert message
+      == "Error: Could not write JSON report to "
+      <> path
+      <> ": "
+      <> simplifile.describe_error(simplifile.Enoent)
     assert simplifile.is_directory(dir <> "/missing") == Ok(False)
     Nil
   }
+}
+
+pub fn parse_junit_report_file_test() {
+  assert unitest.parse_cli_args(["--junit-report", "junit.xml"])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        junit_report: option.Some("junit.xml"),
+      ),
+    )
+}
+
+pub fn parse_junit_report_rejects_empty_path_test() {
+  assert unitest.parse_cli_args(["--junit-report", ""])
+    == Error("JUnit report path cannot be empty")
+}
+
+pub fn parse_json_and_junit_report_together_test() {
+  assert unitest.parse_cli_args([
+      "--json-report",
+      "report.json",
+      "--junit-report",
+      "junit.xml",
+    ])
+    == Ok(
+      unitest.CliOptions(
+        ..default_opts(),
+        json_report: option.Some("report.json"),
+        junit_report: option.Some("junit.xml"),
+      ),
+    )
 }

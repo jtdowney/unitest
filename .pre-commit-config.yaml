@@ -7,8 +7,11 @@ repos:
       - id: check-toml
       - id: check-yaml
       - id: end-of-file-fixer
+        exclude: ^test/birdie_snapshots/.*\.accepted$
       - id: mixed-line-ending
+        exclude: ^test/birdie_snapshots/.*\.accepted$
       - id: trailing-whitespace
+        exclude: ^test/birdie_snapshots/.*\.accepted$
   - repo: https://github.com/jtdowney/pre-commit-gleam
     rev: v1.0.0
     hooks:

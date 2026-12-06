@@ -1,0 +1,7 @@
+---
+version: 2.0.2
+title: json_report includes failure details
+file: ./test/unitest/internal/json_report_test.gleam
+test_name: encode_includes_failure_details_test
+---
+{"seed":1,"runtime_ms":0,"tests":[{"module":"wibble_test","function":"binary_assert_test","duration_ms":0,"outcome":"failed","kind":"assert","message":"Assertion failed","file":"test/wibble_test.gleam","line":10,"details":"left:  2\nright: 3\noperator: =="},{"module":"wibble_test","function":"let_assert_test","duration_ms":0,"outcome":"failed","kind":"let_assert","message":"Let assert failed","file":"test/wibble_test.gleam","line":20,"details":"value: Error(Nil)"},{"module":"wibble_test","function":"panic_test","duration_ms":0,"outcome":"failed","kind":"panic","message":"wobble","file":"test/wibble_test.gleam","line":30}]}
