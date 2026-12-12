@@ -8,6 +8,10 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   check-format:
     name: Format
@@ -38,7 +42,17 @@ jobs:
           gleam-version: ${{ matrix.gleam-version }}
           rebar3-version: "3"
       - run: gleam deps download
-      - run: gleam test --target erlang
+      - run: gleam test --target erlang -- --json-report report.json --junit-report report.xml
+      - run: gleam run --target erlang -m validate_json_report -- report.json
+      - uses: mikepenz/action-junit-report@v6
+        if: ${{ !cancelled() }}
+        with:
+          report_paths: report.xml
+          check_name: JUnit (Erlang OTP ${{ matrix.otp-version }}, Gleam ${{ matrix.gleam-version }})
+          annotate_only: ${{ github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' }}
+          fail_on_parse_error: true
+          require_passed_tests: true
+          include_passed: true
       - name: Test example (Erlang)
         working-directory: example
         run: gleam test --target erlang
@@ -62,7 +76,17 @@ jobs:
           gleam-version: ${{ matrix.gleam-version }}
           rebar3-version: "3"
       - run: gleam deps download
-      - run: gleam test --target javascript
+      - run: gleam test --target javascript -- --json-report report.json --junit-report report.xml
+      - run: gleam run --target javascript -m validate_json_report -- report.json
+      - uses: mikepenz/action-junit-report@v6
+        if: ${{ !cancelled() }}
+        with:
+          report_paths: report.xml
+          check_name: JUnit (Node ${{ matrix.node-version }}, Gleam ${{ matrix.gleam-version }})
+          annotate_only: ${{ github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' }}
+          fail_on_parse_error: true
+          require_passed_tests: true
+          include_passed: true
       - name: Test example (JavaScript)
         working-directory: example
         run: gleam test --target javascript

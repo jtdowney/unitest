@@ -7,6 +7,7 @@ workflows:
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
         - 'erlef/setup-beam@v1'
+        - 'mikepenz/action-junit-report@v6'
 dependencies:
     'actions/checkout@v7':
         ref: 'v7'
@@ -23,3 +24,8 @@ dependencies:
         commit: 'sha1-54075bcc5e249e4758d363f27d099f55d843f124'
         owner_id: 47606891
         repo_id: 331103973
+    'mikepenz/action-junit-report@v6':
+        ref: 'v6'
+        commit: 'sha1-a16be3a69023e9bd7e748ede768b3282ea7b30ce'
+        owner_id: 1476232
+        repo_id: 330384746
