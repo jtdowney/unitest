@@ -20,7 +20,7 @@ jobs:
           gleam-version: "1.19"
           rebar3-version: "3"
       - run: gleam deps download
-      - run: gleam format --check src test
+      - run: gleam format --check src test example/src example/test
 
   test-erlang:
     name: Erlang (OTP ${{ matrix.otp-version }}, Gleam ${{ matrix.gleam-version }})
@@ -39,6 +39,9 @@ jobs:
           rebar3-version: "3"
       - run: gleam deps download
       - run: gleam test --target erlang
+      - name: Test example (Erlang)
+        working-directory: example
+        run: gleam test --target erlang
 
   test-javascript:
     name: JavaScript (Node ${{ matrix.node-version }}, Gleam ${{ matrix.gleam-version }})
@@ -60,3 +63,6 @@ jobs:
           rebar3-version: "3"
       - run: gleam deps download
       - run: gleam test --target javascript
+      - name: Test example (JavaScript)
+        working-directory: example
+        run: gleam test --target javascript
